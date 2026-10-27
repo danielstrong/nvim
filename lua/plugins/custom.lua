@@ -155,11 +155,13 @@ return {
                 -- ●/○ mark the active base (Index at startup); githunks rewrites these on change
                 { "ghai", gh.set_index, desc = "● Index" },
                 { "ghaH", gh.set_head, desc = "○ HEAD" },
+                -- stylua: ignore start
                 { "gha1", function() gh.set_head_n(1) end, desc = "○ HEAD~1" },
                 { "gha2", function() gh.set_head_n(2) end, desc = "○ HEAD~2" },
                 { "gha3", function() gh.set_head_n(3) end, desc = "○ HEAD~3" },
                 { "gha4", function() gh.set_head_n(4) end, desc = "○ HEAD~4" },
                 { "gha5", function() gh.set_head_n(5) end, desc = "○ HEAD~5" },
+                -- stylua: ignore end
                 { "gham", gh.set_mb_default, desc = "○ Merge-base with default branch" },
                 { "ghaM", gh.set_tip_default, desc = "○ Default branch tip" },
                 { "ghab", gh.pick_mb_branch, desc = "○ Branch (merge-base)…" },
@@ -191,5 +193,14 @@ return {
                 { "[N", gc.first, mode = { "n", "x", "o" }, desc = "First Conflict Marker (repo-wide)" },
             }
         end,
+    },
+    {
+        "custom/md-to-xml",
+        dev = true,
+        cmd = "MdToXml",
+        keys = {
+            { "<localleader>at", ":MdToXml<CR>", mode = { "n", "x" }, desc = "Markdown → XML (in place)" },
+            { "<localleader>ay", ":MdToXml!<CR>", mode = { "n", "x" }, desc = "Markdown → XML (yank)" },
+        },
     },
 }

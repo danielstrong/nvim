@@ -32,6 +32,8 @@ pcall(vim.keymap.del, { "n" }, "grr") -- disable default lsp reference jumps
 pcall(vim.keymap.del, { "n" }, "gri") -- disable default lsp reference jumps
 pcall(vim.keymap.del, { "n" }, "grt") -- disable default lsp reference jumps
 pcall(vim.keymap.del, { "n", "x" }, "gra") -- disable default lsp reference jumps
+-- pcall(vim.keymap.del, { "n", "x" }, "<Down>") -- lazyvim maps to gj; restore real-line movement
+-- pcall(vim.keymap.del, { "n", "x" }, "<Up>") -- lazyvim maps to gk; restore real-line movement
 -- vim.keymap.set("n", "j", "v:count == 0 ? 'gj' : 'j'", { expr = true, silent = true })
 -- vim.keymap.set("n", "k", "v:count == 0 ? 'gk' : 'k'", { expr = true, silent = true })
 vim.keymap.set("n", "j", function()
@@ -49,6 +51,29 @@ vim.keymap.set("n", "k", function()
         vim.cmd("normal! " .. vim.v.count .. "k")
     end
 end, { silent = true })
+vim.keymap.set("n", "<Down>", function()
+    if vim.v.count == 0 then
+        vim.cmd("normal! gj")
+    else
+        vim.cmd("normal! " .. vim.v.count .. "j")
+    end
+end, { silent = true })
+
+vim.keymap.set("n", "<Up>", function()
+    if vim.v.count == 0 then
+        vim.cmd("normal! gk")
+    else
+        vim.cmd("normal! " .. vim.v.count .. "k")
+    end
+end, { silent = true })
+-- make up and down visualy go up and down when wrapping, pumvisible() == 1 checks to see if in pop up menu to navigate menu instead
+vim.keymap.set("i", "<Down>", function()
+    return vim.fn.pumvisible() == 1 and "<C-n>" or "<Cmd>normal! gj<CR>"
+end, { expr = true, silent = true })
+
+vim.keymap.set("i", "<Up>", function()
+    return vim.fn.pumvisible() == 1 and "<C-p>" or "<Cmd>normal! gk<CR>"
+end, { expr = true, silent = true })
 -- remove built in neovim bindings
 -- map("n", "gh", "<nop>") -- disable select mode -- not disabling this because it conflicts with clue ensure
 map("n", "gH", "<nop>") -- disable select mode
@@ -513,6 +538,7 @@ map("n", "<localleader>ae", function()
     local q = vim.fn.shellescape(file)
     Snacks.terminal({ "sh", "-c", "chmod +x " .. q .. " && " .. q })
 end, { desc = "Execute file as script" })
+
 map("n", "<localleader>gG", function()
     Snacks.lazygit()
 end, { desc = "Lazygit" })
