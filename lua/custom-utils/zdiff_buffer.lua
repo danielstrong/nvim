@@ -2,11 +2,15 @@
 --   * one key to open and close the diff
 --   * every file expanded on open
 --   * landing on the line you were editing
---   * an "unstaged" mode that diffs the worktree against the index
+--   * an "unstaged" mode that diffs the worktree against the index, and a
+--     "staged" mode that diffs HEAD against the index
+--   * staged/unstaged signs and hunk labels in the HEAD view
+--   * staging/unstaging the hunk (or file) under the cursor
 --
 -- zdiff has no public extension API, so this leans on: zdiff._sessions,
--- zdiff.git.changes/patch, zdiff.render.render, zdiff.model.toggle_file and the
--- session's model/rendered fields and render/cursor methods.
+-- zdiff.git.changes/patch, zdiff.render.render, zdiff.model.toggle_file,
+-- zdiff.session.render and the session's model/rendered (sources, file_at_line,
+-- file_lines, patch_rows) fields and render/refresh/cursor methods.
 
 local M = {}
 
@@ -16,12 +20,15 @@ local UNSTAGED = ":unstaged"
 -- no commit on that command line git compares the worktree against the index, so
 -- an option with no visible effect stands in for the target in unstaged mode.
 local INDEX_TARGET = "--no-ext-diff"
+-- Staged mode: `git diff --unified=3 --cached -- <path>` compares HEAD to the index.
+local STAGED = ":staged"
+local STAGED_TARGET = "--cached"
 local DEFAULT_BRANCH = "main"
 
-local function git_run(root, args)
+local function git_run(root, args, stdin)
     local argv = { "git", "-C", root }
     vim.list_extend(argv, args)
-    local result = vim.system(argv, { text = false }):wait()
+    local result = vim.system(argv, { text = false, stdin = stdin }):wait()
     if result.code ~= 0 then
         return nil, vim.trim(result.stderr or "")
     end
@@ -49,20 +56,25 @@ local function count_lines(path)
     return count
 end
 
----Same shape as zdiff.git.changes(), but for worktree-vs-index changes.
-local function unstaged_changes(root)
-    local stats_out, status_out, untracked_out, err
-    stats_out, err = git_run(root, { "diff", "--numstat", "-z" })
+---Same shape as zdiff.git.changes(), but for worktree-vs-index (unstaged) or,
+---with `staged`, HEAD-vs-index changes.
+local function index_changes(root, staged)
+    local diff = staged and { "diff", "--cached" } or { "diff" }
+    local stats_out, status_out, err
+    local untracked_out = ""
+    stats_out, err = git_run(root, vim.list_extend(vim.list_slice(diff), { "--numstat", "-z" }))
     if not stats_out then
         return nil, err
     end
-    status_out, err = git_run(root, { "diff", "--name-status", "-z" })
+    status_out, err = git_run(root, vim.list_extend(vim.list_slice(diff), { "--name-status", "-z" }))
     if not status_out then
         return nil, err
     end
-    untracked_out, err = git_run(root, { "ls-files", "--others", "--exclude-standard", "-z" })
-    if not untracked_out then
-        return nil, err
+    if not staged then
+        untracked_out, err = git_run(root, { "ls-files", "--others", "--exclude-standard", "-z" })
+        if not untracked_out then
+            return nil, err
+        end
     end
 
     local stats = {}
@@ -118,7 +130,249 @@ local function unstaged_changes(root)
     table.sort(files, function(a, b)
         return a.path < b.path
     end)
+    if staged then
+        return { root = root, base = STAGED, target = STAGED_TARGET, files = files }
+    end
     return { root = root, base = UNSTAGED, target = INDEX_TARGET, files = files }
+end
+
+-- Staged/unstaged state ------------------------------------------------------
+--
+-- The HEAD view diffs HEAD -> worktree, which mixes staged and unstaged edits.
+-- Each +/- line is labelled by checking it against the two halves of that diff:
+--   * an added line (worktree line N) is unstaged when `git diff` (index ->
+--     worktree) also adds worktree line N, otherwise it is already staged
+--   * a deleted line (HEAD line M) is staged when `git diff --cached` (HEAD ->
+--     index) also deletes HEAD line M, otherwise the deletion is unstaged
+-- Both diffs use --unified=0 so their hunks hold only changed lines; the same
+-- hunks are what staging/unstaging feed to `git apply --cached --unidiff-zero`.
+
+local SIGN = "▎"
+local stage_ns = vim.api.nvim_create_namespace("custom_zdiff_stage")
+
+local function warn(message)
+    vim.notify("[zdiff] " .. message, vim.log.levels.WARN)
+end
+
+local escapes = { a = "\a", b = "\b", t = "\t", n = "\n", v = "\v", f = "\f", r = "\r", ['"'] = '"', ["\\"] = "\\" }
+
+---Undo git's C-style quoting of unusual path names.
+local function unquote(text)
+    return (text:sub(2, -2)
+        :gsub("\\(%d%d%d)", function(octal)
+            return string.char(tonumber(octal, 8))
+        end)
+        :gsub("\\(.)", escapes))
+end
+
+---Path from a `--- a/x` / `+++ b/x` header value (nil for /dev/null).
+local function parse_path(text)
+    if text == "/dev/null" then
+        return nil
+    end
+    if text:sub(1, 1) == '"' then
+        text = unquote(text)
+    else
+        -- git appends a tab to names containing spaces
+        text = text:gsub("\t$", "")
+    end
+    return (text:gsub("^[ab]/", ""))
+end
+
+---Parse raw `git diff` output, keeping raw hunk lines so they can be re-applied.
+---@return {path?: string, header: string[], hunks: {old_start: integer, old_count: integer, new_start: integer, new_count: integer, lines: string[]}[]}[]
+local function parse_diff(output)
+    local files, file, hunk = {}, nil, nil
+    for _, line in ipairs(vim.split(output, "\n", { plain = true })) do
+        if vim.startswith(line, "diff --git ") then
+            file, hunk = { header = { line }, hunks = {} }, nil
+            table.insert(files, file)
+        elseif file then
+            local old_start, old_count, new_start, new_count = line:match("^@@ %-(%d+),?(%d*) %+(%d+),?(%d*) @@")
+            if old_start then
+                hunk = {
+                    old_start = tonumber(old_start),
+                    old_count = tonumber(old_count) or 1,
+                    new_start = tonumber(new_start),
+                    new_count = tonumber(new_count) or 1,
+                    lines = {},
+                }
+                table.insert(file.hunks, hunk)
+            elseif hunk then
+                if line ~= "" then
+                    table.insert(hunk.lines, line)
+                end
+            else
+                table.insert(file.header, line)
+                local old, new = line:match("^%-%-%- (.*)$"), line:match("^%+%+%+ (.*)$")
+                if old then
+                    file.path = parse_path(old)
+                elseif new then
+                    file.path = parse_path(new) or file.path
+                end
+            end
+        end
+    end
+    return files
+end
+
+---Arguments for a zero-context diff whose output `git apply` can consume.
+local function diff_args(extra, paths)
+    local args = {
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=0",
+    }
+    vim.list_extend(args, extra or {})
+    if paths then
+        table.insert(args, "--")
+        vim.list_extend(args, paths)
+    end
+    return args
+end
+
+local function file_paths(file)
+    local paths = {}
+    if file.old_path then
+        table.insert(paths, file.old_path)
+    end
+    table.insert(paths, file.path)
+    return paths
+end
+
+---Per-path sets of unstaged added lines (worktree numbers) and staged deleted
+---lines (HEAD numbers). Cached on the model, which zdiff replaces on refresh.
+---@return {added: table<string, table<integer, true>>, deleted: table<string, table<integer, true>>}|nil
+local function stage_labels(model)
+    if model._custom_stage_labels ~= nil then
+        return model._custom_stage_labels or nil
+    end
+    local unstaged, err = git_run(model.root, diff_args())
+    local staged
+    if unstaged then
+        staged, err = git_run(model.root, diff_args({ "--cached" }))
+    end
+    if not unstaged or not staged then
+        model._custom_stage_labels = false
+        warn("could not read staged state: " .. (err or "unknown error"))
+        return nil
+    end
+
+    local function collect(output, prefix, start_field)
+        local by_path = {}
+        for _, file in ipairs(parse_diff(output)) do
+            if file.path then
+                local set = by_path[file.path] or {}
+                for _, hunk in ipairs(file.hunks) do
+                    local lnum = hunk[start_field]
+                    for _, line in ipairs(hunk.lines) do
+                        if line:sub(1, 1) == prefix then
+                            set[lnum] = true
+                            lnum = lnum + 1
+                        end
+                    end
+                end
+                by_path[file.path] = set
+            end
+        end
+        return by_path
+    end
+
+    local labels = {
+        added = collect(unstaged, "+", "new_start"),
+        deleted = collect(staged, "-", "old_start"),
+    }
+    model._custom_stage_labels = labels
+    return labels
+end
+
+local function link_highlight(name, candidates)
+    for _, target in ipairs(candidates) do
+        if vim.fn.hlexists(target) == 1 then
+            vim.api.nvim_set_hl(0, name, { link = target })
+            return
+        end
+    end
+end
+
+local function define_highlights()
+    -- "GitSign" in the names makes snacks.statuscolumn put these in the git sign
+    -- slot, the same place gitsigns shows them in source buffers.
+    link_highlight("ZdiffGitSignsAdd", { "GitSignsAdd", "Added", "DiffAdd" })
+    link_highlight("ZdiffGitSignsDelete", { "GitSignsDelete", "Removed", "DiffDelete" })
+    link_highlight("ZdiffGitSignsStagedAdd", { "GitSignsStagedAdd", "Comment" })
+    link_highlight("ZdiffGitSignsStagedDelete", { "GitSignsStagedDelete", "Comment" })
+end
+
+---Draw staged/unstaged signs and hunk labels for the HEAD view.
+local function decorate(session)
+    local buf = session.buf
+    vim.api.nvim_buf_clear_namespace(buf, stage_ns, 0, -1)
+    local model, rendered = session.model, session.rendered
+    if model.base ~= "" or not rendered then
+        return
+    end
+    define_highlights()
+
+    local labels
+    for file_index, file in ipairs(model.files) do
+        local hunk_rows = file.expanded and file.patch and rendered.patch_rows[file_index]
+        if hunk_rows then
+            labels = labels or stage_labels(model)
+            if not labels then
+                return
+            end
+            local added = labels.added[file.path] or {}
+            local deleted = labels.deleted[file.path] or {}
+
+            for hunk_index, hunk in ipairs(file.patch) do
+                local rows = hunk_rows[hunk_index]
+                local staged, unstaged = 0, 0
+                for line_index, line in ipairs(hunk.lines) do
+                    local is_staged
+                    if line.kind == "add" then
+                        is_staged = file.status ~= "?" and not added[line.new_line]
+                    elseif line.kind == "delete" then
+                        is_staged = deleted[line.old_line] == true
+                    end
+                    if is_staged ~= nil then
+                        if is_staged then
+                            staged = staged + 1
+                        else
+                            unstaged = unstaged + 1
+                        end
+                        local group = (is_staged and "ZdiffGitSignsStaged" or "ZdiffGitSigns") .. (line.kind == "add" and "Add" or "Delete")
+                        vim.api.nvim_buf_set_extmark(buf, stage_ns, rows[line_index] - 1, 0, {
+                            sign_text = SIGN,
+                            sign_hl_group = group,
+                            priority = 10,
+                        })
+                    end
+                end
+
+                local text, group
+                if staged > 0 and unstaged > 0 then
+                    text, group = string.format("partially staged (%d staged, %d unstaged)", staged, unstaged), "DiagnosticInfo"
+                elseif staged > 0 then
+                    text, group = "staged", "DiagnosticOk"
+                elseif unstaged > 0 then
+                    text, group = "unstaged", "DiagnosticWarn"
+                end
+                if text and rows[1] then
+                    -- the @@ header sits on the row above the hunk's first line
+                    vim.api.nvim_buf_set_extmark(buf, stage_ns, rows[1] - 2, 0, {
+                        virt_text = { { "  " .. text, group } },
+                        virt_text_pos = "eol",
+                    })
+                end
+            end
+        end
+    end
 end
 
 local patched = false
@@ -129,12 +383,22 @@ local function patch_zdiff()
     end
     patched = true
 
+    local Session = require("zdiff.session")
+    local session_render = Session.render
+    Session.render = function(self)
+        session_render(self)
+        local ok, err = pcall(decorate, self)
+        if not ok then
+            warn("could not draw staged state: " .. tostring(err))
+        end
+    end
+
     -- also covers ZdiffRefresh, which reloads through git.changes(root, base)
     local git = require("zdiff.git")
     local changes = git.changes
     git.changes = function(root, base)
-        if base == UNSTAGED then
-            return unstaged_changes(root)
+        if base == UNSTAGED or base == STAGED then
+            return index_changes(root, base == STAGED)
         end
         return changes(root, base)
     end
@@ -145,6 +409,8 @@ local function patch_zdiff()
         local rendered = render(model)
         if model.base == UNSTAGED then
             rendered.lines[1] = "Unstaged changes"
+        elseif model.base == STAGED then
+            rendered.lines[1] = "Staged changes"
         end
         return rendered
     end
@@ -250,12 +516,20 @@ end
 -- window -> buffer it showed before zdiff took it over
 local previous = {}
 
----@param base? string zdiff base: nil/"" for uncommitted, a ref, or UNSTAGED
+---@param base? string zdiff base: nil/"" for uncommitted, a ref, UNSTAGED or STAGED
 local function open(base)
     patch_zdiff()
     local win = vim.api.nvim_get_current_win()
     local buf = vim.api.nvim_get_current_buf()
     local path, lnum = source_position()
+    local current = session_for(buf)
+    if current and current.rendered then
+        -- switching views: stay on the same file/line
+        local position = current:cursor_position()
+        if position and position.path then
+            path, lnum = current.model.root .. "/" .. position.path, position.source_line or 1
+        end
+    end
 
     require("zdiff").open(base)
     local session = session_for(vim.api.nvim_get_current_buf())
@@ -291,16 +565,23 @@ local function close(win)
     end
 end
 
----Open zdiff, or close it if it is already showing in this tab.
+---Open a zdiff view. If zdiff is already showing in this tab, close it when it
+---is the same view, otherwise switch that window to the requested view.
 ---@param base_ref? string git ref to diff against. nil compares against HEAD.
----@param opts? {unstaged?: boolean} compare the worktree against the index instead
+---@param opts? {unstaged?: boolean, staged?: boolean} unstaged: worktree vs index; staged: HEAD vs index
 function M.toggle(base_ref, opts)
+    opts = opts or {}
+    local base = opts.unstaged and UNSTAGED or opts.staged and STAGED or base_ref or ""
     local win = find_zdiff_win()
     if win then
-        close(win)
-        return
+        local shown = (vim.b[vim.api.nvim_win_get_buf(win)].zdiff or {}).base or ""
+        if shown == base then
+            close(win)
+            return
+        end
+        vim.api.nvim_set_current_win(win)
     end
-    open((opts or {}).unstaged and UNSTAGED or base_ref)
+    open(base)
 end
 
 ---Close the zdiff buffer in the current window.
@@ -392,11 +673,225 @@ end
 ---Switch between uncommitted changes and the default branch.
 function M.toggle_mode()
     local base = (vim.b.zdiff or {}).base or ""
-    if base == "" or base == UNSTAGED then
+    if base == "" or base == UNSTAGED or base == STAGED then
         open(DEFAULT_BRANCH)
     else
         open()
     end
+end
+
+---Hook zdiff before its first render. Call from the zdiff FileType autocmd so
+---plain `:Zdiff` gets the staged-state decorations too.
+function M.attach()
+    patch_zdiff()
+end
+
+---@return table|nil file
+---@return table|nil hunk zdiff hunk under the cursor, nil on the file header line
+---@return string|nil err
+local function hunk_at_cursor(session)
+    local line = vim.api.nvim_win_get_cursor(0)[1]
+    local rendered = session.rendered
+    local file_index = rendered.file_at_line[line]
+    if not file_index then
+        return nil, nil, "no file under cursor"
+    end
+    local file = session.model.files[file_index]
+    if rendered.file_lines[line] then
+        return file
+    end
+    for hunk_index, rows in pairs(rendered.patch_rows[file_index] or {}) do
+        if line >= rows[1] - 1 and line <= rows[#rows] then
+            return file, file.patch[hunk_index]
+        end
+    end
+    return nil, nil, "no hunk under cursor"
+end
+
+local function parse_range(header)
+    local old_start, old_count, new_start, new_count = header:match("^@@ %-(%d+),?(%d*) %+(%d+),?(%d*) @@")
+    if not old_start then
+        return nil
+    end
+    return {
+        old_start = tonumber(old_start),
+        old_count = tonumber(old_count) or 1,
+        new_start = tonumber(new_start),
+        new_count = tonumber(new_count) or 1,
+    }
+end
+
+---Line span of a hunk side. A zero-count side sits between `start` and `start + 1`.
+local function span(start, count)
+    if count == 0 then
+        return start + 0.5, start + 0.5
+    end
+    return start, start + count - 1
+end
+
+local function overlaps(start_a, count_a, start_b, count_b)
+    local lo_a, hi_a = span(start_a, count_a)
+    local lo_b, hi_b = span(start_b, count_b)
+    return lo_a <= hi_b and lo_b <= hi_a
+end
+
+---A diff header with any rename/copy turned into a plain edit of the new path.
+---Applied in reverse (unstaging), a rename header would also move the file back
+---to its old path in the index, not just undo the chosen hunks.
+local function patch_header(header)
+    local plus
+    for _, line in ipairs(header) do
+        if vim.startswith(line, "+++ ") then
+            plus = line
+        end
+    end
+    local renamed = vim.iter(header):any(function(line)
+        return line:match("^rename from ") or line:match("^copy from ")
+    end)
+    if not renamed or not plus or plus == "+++ /dev/null" then
+        return vim.list_slice(header)
+    end
+
+    -- e.g. `b/new.lua` or `"b/odd\tname"` (git appends a tab to names with spaces)
+    local new_side = plus:sub(5)
+    local old_side = new_side:gsub('^("?)b/', "%1a/")
+    local out = {}
+    for _, line in ipairs(header) do
+        if vim.startswith(line, "diff --git ") then
+            table.insert(out, "diff --git " .. old_side:gsub("\t$", "") .. " " .. new_side:gsub("\t$", ""))
+        elseif vim.startswith(line, "--- ") then
+            table.insert(out, "--- " .. old_side)
+        elseif not (line:match("^similarity index ") or line:match("^dissimilarity index ") or line:match("^rename ") or line:match("^copy ")) then
+            table.insert(out, line)
+        end
+    end
+    return out
+end
+
+---Build a patch from a subset of a file's zero-context hunks. Each hunk's `fixed`
+---side ("old" or "new") is correct as git printed it; the other side is
+---recomputed as if only the chosen hunks existed, since --unidiff-zero places
+---hunks by that side's line numbers.
+local function build_patch(diff, hunks, fixed)
+    local out = patch_header(diff.header)
+    local offset = 0
+    for _, hunk in ipairs(hunks) do
+        local old_start, old_count, new_start, new_count = hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count
+        if fixed == "old" then
+            new_start = old_start + offset + (old_count == 0 and 1 or 0) - (new_count == 0 and 1 or 0)
+            offset = offset + new_count - old_count
+        else
+            old_start = new_start + offset + (new_count == 0 and 1 or 0) - (old_count == 0 and 1 or 0)
+            offset = offset + old_count - new_count
+        end
+        table.insert(out, string.format("@@ -%d,%d +%d,%d @@", old_start, old_count, new_start, new_count))
+        vim.list_extend(out, hunk.lines)
+    end
+    return table.concat(out, "\n") .. "\n"
+end
+
+---Stage (index -> worktree changes) or unstage (HEAD -> index changes) the parts
+---of a displayed hunk. Staging runs in views whose hunks end at the worktree, so
+---it matches on the new side; unstaging runs in the HEAD and staged views, whose
+---hunks start at HEAD, so it matches on the old side.
+local function apply_hunk(session, file, hunk, staging)
+    local view = parse_range(hunk.header)
+    if not view then
+        return nil, "could not parse hunk header " .. hunk.header
+    end
+    local root = session.model.root
+    local output, err = git_run(root, diff_args(staging and {} or { "--cached" }, file_paths(file)))
+    if not output then
+        return nil, err
+    end
+
+    local files = parse_diff(output)
+    local diff = files[1]
+    for _, candidate in ipairs(files) do
+        if candidate.path == file.path then
+            diff = candidate
+        end
+    end
+
+    local selected = {}
+    for _, candidate in ipairs(diff and diff.hunks or {}) do
+        local hit
+        if staging then
+            hit = overlaps(candidate.new_start, candidate.new_count, view.new_start, view.new_count)
+        else
+            hit = overlaps(candidate.old_start, candidate.old_count, view.old_start, view.old_count)
+        end
+        if hit then
+            table.insert(selected, candidate)
+        end
+    end
+    if #selected == 0 then
+        return nil, staging and "nothing unstaged in this hunk" or "nothing staged in this hunk"
+    end
+
+    local args = { "apply", "--cached", "--unidiff-zero", "--whitespace=nowarn" }
+    if not staging then
+        table.insert(args, "-R")
+    end
+    table.insert(args, "-")
+    return git_run(root, args, build_patch(diff, selected, staging and "old" or "new"))
+end
+
+local function stage_or_unstage(staging)
+    local session = session_for(vim.api.nvim_get_current_buf())
+    if not session or not session.rendered then
+        return
+    end
+    local base = session.model.base
+    if not staging and base ~= "" and base ~= STAGED then
+        warn("unstaging works in the HEAD (<localleader>gw) and staged (<localleader>gA) views")
+        return
+    end
+    local file, hunk, err = hunk_at_cursor(session)
+    if not file then
+        warn(err)
+        return
+    end
+    if staging and hunk and base == STAGED then
+        -- staged hunks end at the index, not the worktree; `a` on the file header still stages the rest of the file
+        warn("this hunk is already staged")
+        return
+    end
+
+    local root = session.model.root
+    local ok
+    if file.status == "?" then
+        if not staging then
+            warn("untracked file has nothing staged")
+            return
+        end
+        ok, err = git_run(root, { "add", "--", file.path })
+    elseif not hunk then
+        -- cursor on the file header: whole file
+        if staging then
+            ok, err = git_run(root, vim.list_extend({ "add", "-A", "--" }, file_paths(file)))
+        else
+            ok, err = git_run(root, vim.list_extend({ "reset", "-q", "--" }, file_paths(file)))
+        end
+    else
+        ok, err = apply_hunk(session, file, hunk, staging)
+    end
+
+    if not ok then
+        warn(err or "git failed")
+        return
+    end
+    session:refresh()
+end
+
+---Stage the hunk under the cursor (the whole file on its header line).
+function M.stage_hunk()
+    stage_or_unstage(true)
+end
+
+---Unstage the hunk under the cursor (the whole file on its header line). HEAD and staged views only.
+function M.unstage_hunk()
+    stage_or_unstage(false)
 end
 
 return M

@@ -56,9 +56,18 @@ return {
                 pattern = "zdiff",
                 group = vim.api.nvim_create_augroup("custom_zdiff_keymaps", { clear = true }),
                 callback = function(event)
-                    local function map(lhs, rhs, desc, mode)
-                        vim.keymap.set(mode or "n", lhs, rhs, { buffer = event.buf, silent = true, desc = desc })
+                    -- hooks zdiff's render so this buffer gets staged/unstaged signs
+                    require("custom-utils.zdiff_buffer").attach()
+                    local function map(lhs, rhs, desc, mode, extra)
+                        vim.keymap.set(mode or "n", lhs, rhs, vim.tbl_extend("force", { buffer = event.buf, silent = true, desc = desc }, extra or {}))
                     end
+                    -- nowait: don't pause for any longer global mappings starting with these keys
+                    map("a", function()
+                        require("custom-utils.zdiff_buffer").stage_hunk()
+                    end, "Zdiff: stage hunk (whole file on header)", nil, { nowait = true })
+                    map("A", function()
+                        require("custom-utils.zdiff_buffer").unstage_hunk()
+                    end, "Zdiff: unstage hunk (whole file on header)", nil, { nowait = true })
                     map("o", "<cmd>ZdiffOpen<cr>", "Zdiff: open source")
                     map("<Tab>", "<cmd>ZdiffToggle<cr>", "Zdiff: toggle file")
                     map("R", "<cmd>ZdiffRefresh<cr>", "Zdiff: refresh")
@@ -80,11 +89,18 @@ return {
         end,
         keys = {
             {
-                "<localleader>ge",
+                "<localleader>ga",
                 function()
                     require("custom-utils.zdiff_buffer").toggle(nil, { unstaged = true })
                 end,
                 desc = "Zdiff (unstaged)",
+            },
+            {
+                "<localleader>gA",
+                function()
+                    require("custom-utils.zdiff_buffer").toggle(nil, { staged = true })
+                end,
+                desc = "Zdiff (staged)",
             },
             {
                 "<localleader>gw",
@@ -94,7 +110,7 @@ return {
                 desc = "Zdiff (vs HEAD)",
             },
             {
-                "<localleader>gE",
+                "<localleader>gW",
                 function()
                     require("custom-utils.zdiff_buffer").toggle("main")
                 end,
