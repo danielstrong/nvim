@@ -78,8 +78,8 @@ return {
                         require("custom-utils.zdiff_buffer").toggle_staged()
                     end, "Zdiff: toggle staged/unstaged")
                     map("M", function()
-                        require("custom-utils.zdiff_buffer").toggle_mode()
-                    end, "Zdiff: toggle uncommitted/main")
+                        require("custom-utils.zdiff_buffer").show_all()
+                    end, "Zdiff: show staged + unstaged (vs HEAD)")
                     map("<localleader>y", function()
                         require("custom-utils.zdiff_buffer").yank_location()
                     end, "Zdiff: copy relative path (with lines in visual)", { "n", "x" })
@@ -92,21 +92,21 @@ return {
         end,
         keys = {
             {
-                "<localleader>ga",
+                "<localleader>gT",
                 function()
                     require("custom-utils.zdiff_buffer").toggle(nil, { unstaged = true })
                 end,
                 desc = "Zdiff (unstaged)",
             },
             {
-                "<localleader>gA",
+                "<localleader>ga",
                 function()
                     require("custom-utils.zdiff_buffer").toggle(nil, { staged = true })
                 end,
                 desc = "Zdiff (staged)",
             },
             {
-                "<localleader>gw",
+                "<localleader>gt",
                 function()
                     require("custom-utils.zdiff_buffer").toggle()
                 end,

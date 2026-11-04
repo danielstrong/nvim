@@ -471,7 +471,7 @@ return {
         },
         keys = {
             {
-                "<localleader>gt",
+                "<localleader>ge",
                 function()
                     local neogit = require("neogit")
                     if require("neogit.buffers.status").is_open() then

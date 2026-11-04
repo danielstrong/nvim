@@ -23,7 +23,6 @@ local INDEX_TARGET = "--no-ext-diff"
 -- Staged mode: `git diff --unified=3 --cached -- <path>` compares HEAD to the index.
 local STAGED = ":staged"
 local STAGED_TARGET = "--cached"
-local DEFAULT_BRANCH = "main"
 
 local function git_run(root, args, stdin)
     local argv = { "git", "-C", root }
@@ -670,12 +669,9 @@ function M.yank_location(opts)
     vim.notify("Copied: " .. text)
 end
 
----Switch between uncommitted changes and the default branch.
-function M.toggle_mode()
-    local base = (vim.b.zdiff or {}).base or ""
-    if base == "" or base == UNSTAGED or base == STAGED then
-        open(DEFAULT_BRANCH)
-    else
+---Show staged and unstaged changes together (vs HEAD), from any view.
+function M.show_all()
+    if ((vim.b.zdiff or {}).base or "") ~= "" then
         open()
     end
 end
@@ -862,12 +858,12 @@ local function hunk_action(action)
     end
     local base = session.model.base
     if action == "unstage" and base ~= "" and base ~= STAGED then
-        warn("unstaging works in the HEAD (<localleader>gw) and staged (<localleader>gA) views")
+        warn("unstaging works in the HEAD (<localleader>gt) and staged (<localleader>ga) views")
         return
     end
     if action == "reset" and base == STAGED then
         -- staged hunks end at the index; there is no worktree change here to discard
-        warn("reset discards unstaged changes; use the HEAD (<localleader>gw) or unstaged (<localleader>ga) view")
+        warn("reset discards unstaged changes; use the HEAD (<localleader>gt) or unstaged (<localleader>gT) view")
         return
     end
     local file, hunk, err = hunk_at_cursor(session)
