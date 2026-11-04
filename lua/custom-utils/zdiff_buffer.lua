@@ -1,6 +1,7 @@
 -- Wrapper around zdiff.nvim (post-rewrite main branch) that adds:
 --   * one key to open and close the diff
---   * every file expanded on open
+--   * every file but the one being edited collapsed on open, with one key to
+--     expand/collapse them all
 --   * landing on the line you were editing
 --   * an "unstaged" mode that diffs the worktree against the index, and a
 --     "staged" mode that diffs HEAD against the index
@@ -445,8 +446,9 @@ local function source_position()
     return path, vim.api.nvim_win_get_cursor(0)[1]
 end
 
----Expand every collapsed file in the session, which must be the current buffer.
-local function expand_all(session)
+---Expand (or collapse) every file in the session, which must be the current buffer.
+---@param expand boolean
+local function set_all_expanded(session, expand)
     local model = require("zdiff.model")
     local git = require("zdiff.git")
     local state = session.model
@@ -456,7 +458,7 @@ local function expand_all(session)
 
     local changed, failed = false, {}
     for idx, file in ipairs(state.files) do
-        if not file.expanded then
+        if (file.expanded or false) ~= expand then
             local ok, err = model.toggle_file(state, idx, load_patch)
             if ok then
                 changed = true
@@ -472,12 +474,12 @@ local function expand_all(session)
         session:restore_cursor(position)
     end
     if #failed > 0 then
-        vim.notify("[zdiff] could not expand:\n" .. table.concat(failed, "\n"), vim.log.levels.WARN)
+        vim.notify("[zdiff] could not " .. (expand and "expand" or "collapse") .. ":\n" .. table.concat(failed, "\n"), vim.log.levels.WARN)
     end
 end
 
----Put the cursor on the diff line closest to `lnum` of `path`, falling back to
----the file's header line.
+---Expand `path`'s file if it is in the diff and collapsed, then put the cursor
+---on the diff line closest to `lnum` of it, falling back to the file's header line.
 ---@param path string absolute path
 ---@param lnum number line in the source file
 local function jump_to_source(session, path, lnum)
@@ -488,6 +490,21 @@ local function jump_to_source(session, path, lnum)
         return
     end
     local rel = real:sub(#prefix + 1)
+
+    local state = session.model
+    for idx, file in ipairs(state.files) do
+        if file.path == rel and not file.expanded then
+            local ok, err = require("zdiff.model").toggle_file(state, idx, function(f)
+                return require("zdiff.git").patch(state.root, state.target, f)
+            end)
+            if ok then
+                session:render()
+            else
+                warn("could not expand " .. rel .. ": " .. (err or "unknown error"))
+            end
+            break
+        end
+    end
 
     local rendered = session.rendered
     local best, best_distance, header
@@ -539,7 +556,7 @@ local function open(base)
         previous[win] = buf
     end
 
-    expand_all(session)
+    -- files start collapsed except the one being edited; z<Tab> expands/collapses them all
     if path and lnum then
         jump_to_source(session, path, lnum)
     end
@@ -581,6 +598,18 @@ function M.toggle(base_ref, opts)
         vim.api.nvim_set_current_win(win)
     end
     open(base)
+end
+
+---Expand every file if any is collapsed, otherwise collapse them all.
+function M.toggle_all()
+    local session = session_for(vim.api.nvim_get_current_buf())
+    if not session or not session.rendered then
+        return
+    end
+    local any_collapsed = vim.iter(session.model.files):any(function(file)
+        return not file.expanded
+    end)
+    set_all_expanded(session, any_collapsed)
 end
 
 ---Close the zdiff buffer in the current window.
