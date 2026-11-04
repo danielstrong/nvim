@@ -5,7 +5,8 @@
 --   * landing on the line you were editing
 --   * an "unstaged" mode that diffs the worktree against the index, and a
 --     "staged" mode that diffs HEAD against the index
---   * staged/unstaged signs and hunk labels in the HEAD view
+--   * staged/unstaged signs and hunk labels in the HEAD view, and a sign plus
+--     staged/unstaged line counts on file headers in the HEAD and branch views
 --   * staging/unstaging/resetting the hunk (or file) under the cursor
 --
 -- zdiff has no public extension API, so this leans on: zdiff._sessions,
@@ -43,6 +44,27 @@ local function split_nul(output)
     return parts
 end
 
+---Parse `git diff --numstat -z` output into per-path line counts.
+---@return table<string, {additions: integer, deletions: integer}>
+local function parse_numstat(output)
+    local stats = {}
+    local parts = split_nul(output)
+    local i = 1
+    while i <= #parts do
+        local additions, deletions, path = parts[i]:match("^([^\t]*)\t([^\t]*)\t(.*)$")
+        i = i + 1
+        if path == "" then
+            -- rename: old and new paths follow as their own fields
+            path = parts[i + 1]
+            i = i + 2
+        end
+        if path then
+            stats[path] = { additions = tonumber(additions) or 0, deletions = tonumber(deletions) or 0 }
+        end
+    end
+    return stats
+end
+
 local function count_lines(path)
     local file = io.open(path, "r")
     if not file then
@@ -77,25 +99,11 @@ local function index_changes(root, staged)
         end
     end
 
-    local stats = {}
-    local parts = split_nul(stats_out)
-    local i = 1
-    while i <= #parts do
-        local additions, deletions, path = parts[i]:match("^([^\t]*)\t([^\t]*)\t(.*)$")
-        i = i + 1
-        if path == "" then
-            -- rename: old and new paths follow as their own fields
-            path = parts[i + 1]
-            i = i + 2
-        end
-        if path then
-            stats[path] = { additions = tonumber(additions) or 0, deletions = tonumber(deletions) or 0 }
-        end
-    end
+    local stats = parse_numstat(stats_out)
 
     local files = {}
-    parts = split_nul(status_out)
-    i = 1
+    local parts = split_nul(status_out)
+    local i = 1
     while i <= #parts do
         local status = parts[i]:sub(1, 1)
         local old_path, path
@@ -291,6 +299,28 @@ local function stage_labels(model)
     return labels
 end
 
+---Per-path staged (HEAD -> index) and unstaged (index -> worktree) line counts.
+---Cached on the model, which zdiff replaces on refresh.
+---@return {staged: table<string, {additions: integer, deletions: integer}>, unstaged: table<string, {additions: integer, deletions: integer}>}|nil
+local function file_states(model)
+    if model._custom_file_states ~= nil then
+        return model._custom_file_states or nil
+    end
+    local unstaged, err = git_run(model.root, { "diff", "--numstat", "-z" })
+    local staged
+    if unstaged then
+        staged, err = git_run(model.root, { "diff", "--cached", "--numstat", "-z" })
+    end
+    if not unstaged or not staged then
+        model._custom_file_states = false
+        warn("could not read staged state: " .. (err or "unknown error"))
+        return nil
+    end
+    local states = { staged = parse_numstat(staged), unstaged = parse_numstat(unstaged) }
+    model._custom_file_states = states
+    return states
+end
+
 local function link_highlight(name, candidates)
     for _, target in ipairs(candidates) do
         if vim.fn.hlexists(target) == 1 then
@@ -307,17 +337,74 @@ local function define_highlights()
     link_highlight("ZdiffGitSignsDelete", { "GitSignsDelete", "Removed", "DiffDelete" })
     link_highlight("ZdiffGitSignsStagedAdd", { "GitSignsStagedAdd", "Comment" })
     link_highlight("ZdiffGitSignsStagedDelete", { "GitSignsStagedDelete", "Comment" })
+    -- file header signs: whole file unstaged / staged / a mix of both
+    link_highlight("ZdiffGitSignsChange", { "GitSignsChange", "Changed", "DiffChange" })
+    link_highlight("ZdiffGitSignsStagedChange", { "GitSignsStagedChange", "Comment" })
+    link_highlight("ZdiffGitSignsPartial", { "DiagnosticInfo" })
 end
 
----Draw staged/unstaged signs and hunk labels for the HEAD view.
+---Sign and staged/unstaged line counts on each file header line, so the state
+---shows while files are collapsed.
+local function decorate_headers(buf, model, rendered)
+    local states = file_states(model)
+    if not states then
+        return
+    end
+    for line, file_index in pairs(rendered.file_lines) do
+        local file = model.files[file_index]
+        local staged = states.staged[file.path]
+        local unstaged = states.unstaged[file.path]
+        if file.status == "?" then
+            -- untracked files are not in `git diff`; all of their lines are unstaged
+            unstaged = { additions = file.additions, deletions = 0 }
+        end
+
+        local group
+        if staged and unstaged then
+            group = "ZdiffGitSignsPartial"
+        elseif staged then
+            group = "ZdiffGitSignsStagedChange"
+        elseif unstaged then
+            group = "ZdiffGitSignsChange"
+        end
+        if group then
+            local chunks = { { "  (", "Comment" } }
+            if staged then
+                table.insert(chunks, { string.format("staged +%d -%d", staged.additions, staged.deletions), "DiagnosticOk" })
+            end
+            if staged and unstaged then
+                table.insert(chunks, { " · ", "Comment" })
+            end
+            if unstaged then
+                table.insert(chunks, { string.format("unstaged +%d -%d", unstaged.additions, unstaged.deletions), "DiagnosticWarn" })
+            end
+            table.insert(chunks, { ")", "Comment" })
+            vim.api.nvim_buf_set_extmark(buf, stage_ns, line - 1, 0, {
+                sign_text = SIGN,
+                sign_hl_group = group,
+                priority = 10,
+                virt_text = chunks,
+                virt_text_pos = "eol",
+            })
+        end
+    end
+end
+
+---Draw staged/unstaged file header info (HEAD and branch views) and per-line
+---signs and hunk labels (HEAD view only).
 local function decorate(session)
     local buf = session.buf
     vim.api.nvim_buf_clear_namespace(buf, stage_ns, 0, -1)
     local model, rendered = session.model, session.rendered
-    if model.base ~= "" or not rendered then
+    -- in the staged/unstaged views every file is already all one state
+    if model.base == UNSTAGED or model.base == STAGED or not rendered then
         return
     end
     define_highlights()
+    decorate_headers(buf, model, rendered)
+    if model.base ~= "" then
+        return
+    end
 
     local labels
     for file_index, file in ipairs(model.files) do
