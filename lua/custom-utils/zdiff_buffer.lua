@@ -5,7 +5,7 @@
 --   * an "unstaged" mode that diffs the worktree against the index, and a
 --     "staged" mode that diffs HEAD against the index
 --   * staged/unstaged signs and hunk labels in the HEAD view
---   * staging/unstaging the hunk (or file) under the cursor
+--   * staging/unstaging/resetting the hunk (or file) under the cursor
 --
 -- zdiff has no public extension API, so this leans on: zdiff._sessions,
 -- zdiff.git.changes/patch, zdiff.render.render, zdiff.model.toggle_file,
@@ -680,6 +680,12 @@ function M.toggle_mode()
     end
 end
 
+---Switch between the staged and unstaged views (from any other view, go to unstaged).
+function M.toggle_staged()
+    local base = (vim.b.zdiff or {}).base or ""
+    open(base == UNSTAGED and STAGED or UNSTAGED)
+end
+
 ---Hook zdiff before its first render. Call from the zdiff FileType autocmd so
 ---plain `:Zdiff` gets the staged-state decorations too.
 function M.attach()
@@ -721,10 +727,12 @@ local function parse_range(header)
     }
 end
 
----Line span of a hunk side. A zero-count side sits between `start` and `start + 1`.
+---Line span of a hunk side. A zero-count side sits between `start` and
+---`start + 1`, so it touches both: an insertion after a file's last line (or
+---before its first) must still match the hunk whose context ends (or starts) there.
 local function span(start, count)
     if count == 0 then
-        return start + 0.5, start + 0.5
+        return start, start + 1
     end
     return start, start + count - 1
 end
@@ -790,17 +798,33 @@ local function build_patch(diff, hunks, fixed)
     return table.concat(out, "\n") .. "\n"
 end
 
----Stage (index -> worktree changes) or unstage (HEAD -> index changes) the parts
----of a displayed hunk. Staging runs in views whose hunks end at the worktree, so
----it matches on the new side; unstaging runs in the HEAD and staged views, whose
----hunks start at HEAD, so it matches on the old side.
-local function apply_hunk(session, file, hunk, staging)
+-- How each hunk action finds and applies its zero-context hunks:
+--   diff:  extra `git diff` args producing the hunks to act on
+--   side:  which side of those hunks lines up with the displayed hunk
+--   apply: extra `git apply` args (--cached touches the index, -R reverses)
+--   fixed: side build_patch keeps as printed (old for forward, new for -R)
+local ACTIONS = {
+    -- index -> worktree hunks, applied to the index
+    stage = { diff = {}, side = "new", apply = { "--cached" }, fixed = "old", empty = "nothing unstaged in this hunk" },
+    -- HEAD -> index hunks, reversed out of the index
+    unstage = { diff = { "--cached" }, side = "old", apply = { "--cached", "-R" }, fixed = "new", empty = "nothing staged in this hunk" },
+    -- index -> worktree hunks, reversed out of the worktree (like gitsigns reset_hunk)
+    reset = { diff = {}, side = "new", apply = { "-R" }, fixed = "new", empty = "nothing unstaged to reset in this hunk" },
+}
+
+---Stage (index -> worktree changes), unstage (HEAD -> index changes) or reset
+---(discard index -> worktree changes) the parts of a displayed hunk. Staging and
+---resetting run in views whose hunks end at the worktree, so they match on the
+---new side; unstaging runs in the HEAD and staged views, whose hunks start at
+---HEAD, so it matches on the old side.
+local function apply_hunk(session, file, hunk, action)
+    local spec = ACTIONS[action]
     local view = parse_range(hunk.header)
     if not view then
         return nil, "could not parse hunk header " .. hunk.header
     end
     local root = session.model.root
-    local output, err = git_run(root, diff_args(staging and {} or { "--cached" }, file_paths(file)))
+    local output, err = git_run(root, diff_args(spec.diff, file_paths(file)))
     if not output then
         return nil, err
     end
@@ -815,36 +839,35 @@ local function apply_hunk(session, file, hunk, staging)
 
     local selected = {}
     for _, candidate in ipairs(diff and diff.hunks or {}) do
-        local hit
-        if staging then
-            hit = overlaps(candidate.new_start, candidate.new_count, view.new_start, view.new_count)
-        else
-            hit = overlaps(candidate.old_start, candidate.old_count, view.old_start, view.old_count)
-        end
-        if hit then
+        local start, count = spec.side .. "_start", spec.side .. "_count"
+        if overlaps(candidate[start], candidate[count], view[start], view[count]) then
             table.insert(selected, candidate)
         end
     end
     if #selected == 0 then
-        return nil, staging and "nothing unstaged in this hunk" or "nothing staged in this hunk"
+        return nil, spec.empty
     end
 
-    local args = { "apply", "--cached", "--unidiff-zero", "--whitespace=nowarn" }
-    if not staging then
-        table.insert(args, "-R")
-    end
+    local args = { "apply", "--unidiff-zero", "--whitespace=nowarn" }
+    vim.list_extend(args, spec.apply)
     table.insert(args, "-")
-    return git_run(root, args, build_patch(diff, selected, staging and "old" or "new"))
+    return git_run(root, args, build_patch(diff, selected, spec.fixed))
 end
 
-local function stage_or_unstage(staging)
+---@param action "stage"|"unstage"|"reset"
+local function hunk_action(action)
     local session = session_for(vim.api.nvim_get_current_buf())
     if not session or not session.rendered then
         return
     end
     local base = session.model.base
-    if not staging and base ~= "" and base ~= STAGED then
+    if action == "unstage" and base ~= "" and base ~= STAGED then
         warn("unstaging works in the HEAD (<localleader>gw) and staged (<localleader>gA) views")
+        return
+    end
+    if action == "reset" and base == STAGED then
+        -- staged hunks end at the index; there is no worktree change here to discard
+        warn("reset discards unstaged changes; use the HEAD (<localleader>gw) or unstaged (<localleader>ga) view")
         return
     end
     local file, hunk, err = hunk_at_cursor(session)
@@ -852,7 +875,7 @@ local function stage_or_unstage(staging)
         warn(err)
         return
     end
-    if staging and hunk and base == STAGED then
+    if action == "stage" and hunk and base == STAGED then
         -- staged hunks end at the index, not the worktree; `a` on the file header still stages the rest of the file
         warn("this hunk is already staged")
         return
@@ -861,37 +884,113 @@ local function stage_or_unstage(staging)
     local root = session.model.root
     local ok
     if file.status == "?" then
-        if not staging then
+        if action == "unstage" then
             warn("untracked file has nothing staged")
+            return
+        elseif action == "reset" then
+            warn("untracked file has no index version to reset to; delete it manually")
             return
         end
         ok, err = git_run(root, { "add", "--", file.path })
     elseif not hunk then
         -- cursor on the file header: whole file
-        if staging then
+        if action == "stage" then
             ok, err = git_run(root, vim.list_extend({ "add", "-A", "--" }, file_paths(file)))
-        else
+        elseif action == "unstage" then
             ok, err = git_run(root, vim.list_extend({ "reset", "-q", "--" }, file_paths(file)))
+        else
+            if vim.fn.confirm("Discard all unstaged changes to " .. file.path .. "?", "&Yes\n&No", 2) ~= 1 then
+                return
+            end
+            -- restore the worktree copy from the index (old_path of a rename is not in the worktree)
+            ok, err = git_run(root, { "checkout", "-q", "--", file.path })
         end
     else
-        ok, err = apply_hunk(session, file, hunk, staging)
+        if action == "reset" and vim.fn.confirm("Discard unstaged changes in this hunk of " .. file.path .. "?", "&Yes\n&No", 2) ~= 1 then
+            return
+        end
+        ok, err = apply_hunk(session, file, hunk, action)
     end
 
     if not ok then
         warn(err or "git failed")
         return
     end
+    if action == "reset" then
+        -- the worktree file changed on disk; reload any buffer showing it
+        local buf = vim.fn.bufnr(root .. "/" .. file.path)
+        if buf ~= -1 and vim.api.nvim_buf_is_loaded(buf) then
+            vim.cmd.checktime(tostring(buf))
+        end
+    end
     session:refresh()
+end
+
+---Whether the hunk (or, with no hunk, the file) under the cursor still has
+---unstaged changes, i.e. whether toggling should stage rather than unstage.
+local function has_unstaged(session, file, hunk)
+    local model = session.model
+    if model.base == UNSTAGED then
+        return true
+    elseif model.base == STAGED then
+        return false
+    elseif model.base ~= "" then
+        return true -- branch views can only stage
+    elseif file.status == "?" then
+        return true
+    end
+
+    if not hunk then
+        local output = git_run(model.root, vim.list_extend({ "diff", "--name-only", "--" }, file_paths(file)))
+        return output == nil or output ~= ""
+    end
+
+    -- same per-line labels the HEAD view's signs use
+    local labels = stage_labels(model)
+    if not labels then
+        return true
+    end
+    local added = labels.added[file.path] or {}
+    local deleted = labels.deleted[file.path] or {}
+    for _, line in ipairs(hunk.lines) do
+        if (line.kind == "add" and added[line.new_line]) or (line.kind == "delete" and not deleted[line.old_line]) then
+            return true
+        end
+    end
+    return false
+end
+
+---Stage the hunk under the cursor if any of it is unstaged, otherwise unstage
+---it (the whole file on its header line). A partially staged hunk gets the rest
+---staged first; toggling again unstages all of it.
+function M.toggle_stage()
+    local session = session_for(vim.api.nvim_get_current_buf())
+    if not session or not session.rendered then
+        return
+    end
+    local file, hunk = hunk_at_cursor(session)
+    if not file then
+        hunk_action("stage") -- reports what is wrong under the cursor
+        return
+    end
+    hunk_action(has_unstaged(session, file, hunk) and "stage" or "unstage")
 end
 
 ---Stage the hunk under the cursor (the whole file on its header line).
 function M.stage_hunk()
-    stage_or_unstage(true)
+    hunk_action("stage")
 end
 
 ---Unstage the hunk under the cursor (the whole file on its header line). HEAD and staged views only.
 function M.unstage_hunk()
-    stage_or_unstage(false)
+    hunk_action("unstage")
+end
+
+---Discard the unstaged changes in the hunk under the cursor, like gitsigns
+---reset_hunk (the whole file on its header line). Always asks for confirmation.
+---Not in the staged view.
+function M.reset_hunk()
+    hunk_action("reset")
 end
 
 return M

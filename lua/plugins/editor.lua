@@ -48,7 +48,7 @@ return {
     {
         "martindur/zdiff.nvim",
         cmd = "Zdiff",
-        -- zdiff no longer takes options or defines mappings (no opts here, or
+        -- zdiff no longer takes options or defines mappings (no opts here, or..
         -- lazy.nvim calls the deprecated setup()). Buffer mappings live in a
         -- FileType autocmd; expansion/close/mode switching is in custom-utils.zdiff_buffer.
         init = function()
@@ -63,11 +63,11 @@ return {
                     end
                     -- nowait: don't pause for any longer global mappings starting with these keys
                     map("a", function()
-                        require("custom-utils.zdiff_buffer").stage_hunk()
-                    end, "Zdiff: stage hunk (whole file on header)", nil, { nowait = true })
-                    map("A", function()
-                        require("custom-utils.zdiff_buffer").unstage_hunk()
-                    end, "Zdiff: unstage hunk (whole file on header)", nil, { nowait = true })
+                        require("custom-utils.zdiff_buffer").toggle_stage()
+                    end, "Zdiff: toggle stage hunk (whole file on header)", nil, { nowait = true })
+                    map("D", function()
+                        require("custom-utils.zdiff_buffer").reset_hunk()
+                    end, "Zdiff: reset hunk (whole file on header)", nil, { nowait = true })
                     map("o", "<cmd>ZdiffOpen<cr>", "Zdiff: open source")
                     map("<Tab>", "<cmd>ZdiffToggle<cr>", "Zdiff: toggle file")
                     map("R", "<cmd>ZdiffRefresh<cr>", "Zdiff: refresh")
@@ -75,6 +75,9 @@ return {
                         require("custom-utils.zdiff_buffer").close()
                     end, "Zdiff: close")
                     map("m", function()
+                        require("custom-utils.zdiff_buffer").toggle_staged()
+                    end, "Zdiff: toggle staged/unstaged")
+                    map("M", function()
                         require("custom-utils.zdiff_buffer").toggle_mode()
                     end, "Zdiff: toggle uncommitted/main")
                     map("<localleader>y", function()
