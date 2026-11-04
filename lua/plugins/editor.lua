@@ -56,8 +56,8 @@ return {
                 pattern = "zdiff",
                 group = vim.api.nvim_create_augroup("custom_zdiff_keymaps", { clear = true }),
                 callback = function(event)
-                    local function map(lhs, rhs, desc)
-                        vim.keymap.set("n", lhs, rhs, { buffer = event.buf, silent = true, desc = desc })
+                    local function map(lhs, rhs, desc, mode)
+                        vim.keymap.set(mode or "n", lhs, rhs, { buffer = event.buf, silent = true, desc = desc })
                     end
                     map("o", "<cmd>ZdiffOpen<cr>", "Zdiff: open source")
                     map("<Tab>", "<cmd>ZdiffToggle<cr>", "Zdiff: toggle file")
@@ -68,6 +68,13 @@ return {
                     map("m", function()
                         require("custom-utils.zdiff_buffer").toggle_mode()
                     end, "Zdiff: toggle uncommitted/main")
+                    map("<localleader>y", function()
+                        require("custom-utils.zdiff_buffer").yank_location()
+                    end, "Zdiff: copy relative path (with lines in visual)", { "n", "x" })
+                    map("<localleader>Y", function()
+                        require("custom-utils.zdiff_buffer").yank_location({ absolute = true })
+                    end, "Zdiff: copy absolute path (with lines in visual)", { "n", "x" })
+                    require("custom-utils.clue_triggers").ensure(event.buf)
                 end,
             })
         end,

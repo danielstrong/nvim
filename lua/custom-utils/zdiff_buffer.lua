@@ -308,6 +308,87 @@ function M.close()
     close(vim.api.nvim_get_current_win())
 end
 
+local yank_ns = vim.api.nvim_create_namespace("zdiff_yank_flash")
+
+local function flash(buf, lo, hi)
+    for lnum = lo - 1, hi - 1 do
+        vim.api.nvim_buf_set_extmark(buf, yank_ns, lnum, 0, { end_row = lnum + 1, hl_group = "DiffAdd", hl_eol = true })
+    end
+    vim.defer_fn(function()
+        if vim.api.nvim_buf_is_valid(buf) then
+            vim.api.nvim_buf_clear_namespace(buf, yank_ns, 0, -1)
+        end
+    end, 250)
+end
+
+---Copy `path[:lines]` for the diff line(s) under the cursor / visual selection.
+---Normal mode copies just the file path (like <localleader>y in regular buffers);
+---visual mode adds the source line range. Paths are made relative to cwd, and a
+---selection spanning several files yields one entry per file, newline separated.
+---Deleted lines are skipped since their numbers refer to the old file.
+---@param opts? {absolute?: boolean}
+function M.yank_location(opts)
+    opts = opts or {}
+    local buf = vim.api.nvim_get_current_buf()
+    local session = session_for(buf)
+    if not session or not session.rendered then
+        return
+    end
+
+    local mode = vim.fn.mode()
+    local visual = mode == "v" or mode == "V" or mode == "\22"
+    local cur = vim.fn.line(".")
+    local lo, hi = cur, cur
+    if visual then
+        local other = vim.fn.line("v")
+        lo, hi = math.min(cur, other), math.max(cur, other)
+    end
+
+    local order, ranges = {}, {}
+    local rendered = session.rendered
+    for lnum = lo, hi do
+        local source = rendered.sources[lnum]
+        local file_index = rendered.file_at_line[lnum]
+        local path = (source and source.path) or (file_index and session.model.files[file_index].path)
+        if path then
+            if not ranges[path] then
+                ranges[path] = {}
+                table.insert(order, path)
+            end
+            local is_header = rendered.file_lines[lnum] ~= nil
+            if visual and source and source.line and not source.deleted and not is_header then
+                local r = ranges[path]
+                r.lo = math.min(r.lo or source.line, source.line)
+                r.hi = math.max(r.hi or source.line, source.line)
+            end
+        end
+    end
+
+    if visual then
+        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+    end
+    if #order == 0 then
+        vim.notify("[zdiff] no file at cursor", vim.log.levels.WARN)
+        return
+    end
+
+    local entries = {}
+    for _, path in ipairs(order) do
+        local full = session.model.root .. "/" .. path
+        local text = opts.absolute and full or vim.fn.fnamemodify(full, ":.")
+        local r = ranges[path]
+        if r.lo then
+            text = text .. ":" .. (r.lo == r.hi and r.lo or (r.lo .. "-" .. r.hi))
+        end
+        table.insert(entries, text)
+    end
+
+    local text = table.concat(entries, "\n")
+    vim.fn.setreg("+", text)
+    flash(buf, lo, hi)
+    vim.notify("Copied: " .. text)
+end
+
 ---Switch between uncommitted changes and the default branch.
 function M.toggle_mode()
     local base = (vim.b.zdiff or {}).base or ""
