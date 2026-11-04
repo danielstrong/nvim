@@ -1,10 +1,167 @@
+-- Wrapper around zdiff.nvim (post-rewrite main branch) that adds:
+--   * one key to open and close the diff
+--   * every file expanded on open
+--   * landing on the line you were editing
+--   * an "unstaged" mode that diffs the worktree against the index
+--
+-- zdiff has no public extension API, so this leans on: zdiff._sessions,
+-- zdiff.git.changes/patch, zdiff.render.render, zdiff.model.toggle_file and the
+-- session's model/rendered fields and render/cursor methods.
+
 local M = {}
 
+-- ':' is not allowed in git ref names, so this base can never shadow a real ref.
+local UNSTAGED = ":unstaged"
+-- zdiff loads a file's patch with `git diff --unified=3 <target> -- <path>`. With
+-- no commit on that command line git compares the worktree against the index, so
+-- an option with no visible effect stands in for the target in unstaged mode.
+local INDEX_TARGET = "--no-ext-diff"
+local DEFAULT_BRANCH = "main"
+
+local function git_run(root, args)
+    local argv = { "git", "-C", root }
+    vim.list_extend(argv, args)
+    local result = vim.system(argv, { text = false }):wait()
+    if result.code ~= 0 then
+        return nil, vim.trim(result.stderr or "")
+    end
+    return result.stdout or ""
+end
+
+local function split_nul(output)
+    local parts = vim.split(output, "\0", { plain = true })
+    if parts[#parts] == "" then
+        table.remove(parts)
+    end
+    return parts
+end
+
+local function count_lines(path)
+    local file = io.open(path, "r")
+    if not file then
+        return 0
+    end
+    local count = 0
+    for _ in file:lines() do
+        count = count + 1
+    end
+    file:close()
+    return count
+end
+
+---Same shape as zdiff.git.changes(), but for worktree-vs-index changes.
+local function unstaged_changes(root)
+    local stats_out, status_out, untracked_out, err
+    stats_out, err = git_run(root, { "diff", "--numstat", "-z" })
+    if not stats_out then
+        return nil, err
+    end
+    status_out, err = git_run(root, { "diff", "--name-status", "-z" })
+    if not status_out then
+        return nil, err
+    end
+    untracked_out, err = git_run(root, { "ls-files", "--others", "--exclude-standard", "-z" })
+    if not untracked_out then
+        return nil, err
+    end
+
+    local stats = {}
+    local parts = split_nul(stats_out)
+    local i = 1
+    while i <= #parts do
+        local additions, deletions, path = parts[i]:match("^([^\t]*)\t([^\t]*)\t(.*)$")
+        i = i + 1
+        if path == "" then
+            -- rename: old and new paths follow as their own fields
+            path = parts[i + 1]
+            i = i + 2
+        end
+        if path then
+            stats[path] = { additions = tonumber(additions) or 0, deletions = tonumber(deletions) or 0 }
+        end
+    end
+
+    local files = {}
+    parts = split_nul(status_out)
+    i = 1
+    while i <= #parts do
+        local status = parts[i]:sub(1, 1)
+        local old_path, path
+        if status == "R" or status == "C" then
+            old_path, path = parts[i + 1], parts[i + 2]
+            i = i + 3
+        else
+            path = parts[i + 1]
+            i = i + 2
+        end
+        if path then
+            local counts = stats[path] or {}
+            table.insert(files, {
+                path = path,
+                old_path = old_path,
+                status = status,
+                additions = counts.additions or 0,
+                deletions = counts.deletions or 0,
+            })
+        end
+    end
+
+    for _, path in ipairs(split_nul(untracked_out)) do
+        table.insert(files, {
+            path = path,
+            status = "?",
+            additions = count_lines(root .. "/" .. path),
+            deletions = 0,
+        })
+    end
+
+    table.sort(files, function(a, b)
+        return a.path < b.path
+    end)
+    return { root = root, base = UNSTAGED, target = INDEX_TARGET, files = files }
+end
+
+local patched = false
+
+local function patch_zdiff()
+    if patched then
+        return
+    end
+    patched = true
+
+    -- also covers ZdiffRefresh, which reloads through git.changes(root, base)
+    local git = require("zdiff.git")
+    local changes = git.changes
+    git.changes = function(root, base)
+        if base == UNSTAGED then
+            return unstaged_changes(root)
+        end
+        return changes(root, base)
+    end
+
+    local renderer = require("zdiff.render")
+    local render = renderer.render
+    renderer.render = function(model)
+        local rendered = render(model)
+        if model.base == UNSTAGED then
+            rendered.lines[1] = "Unstaged changes"
+        end
+        return rendered
+    end
+end
+
+local function session_for(buf)
+    for _, session in pairs(require("zdiff")._sessions) do
+        if session.buf == buf then
+            return session
+        end
+    end
+end
+
 local function find_zdiff_win()
-    for _, win in ipairs(vim.api.nvim_list_wins()) do
-        local buf = vim.api.nvim_win_get_buf(win)
-        if vim.bo[buf].filetype == "zdiff" then
-            return win, buf
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "zdiff" then
+            return win
         end
     end
 end
@@ -23,246 +180,141 @@ local function source_position()
     return path, vim.api.nvim_win_get_cursor(0)[1]
 end
 
----@param path string absolute path
----@param files ZdiffFile[]
----@return number|nil index into files
-local function file_index(path, files)
-    for idx, file in ipairs(files) do
-        local rel = file.new_path or file.path
-        if rel and path:sub(-#rel - 1) == "/" .. rel then
-            return idx
+---Expand every collapsed file in the session, which must be the current buffer.
+local function expand_all(session)
+    local model = require("zdiff.model")
+    local git = require("zdiff.git")
+    local state = session.model
+    local load_patch = function(file)
+        return git.patch(state.root, state.target, file)
+    end
+
+    local changed, failed = false, {}
+    for idx, file in ipairs(state.files) do
+        if not file.expanded then
+            local ok, err = model.toggle_file(state, idx, load_patch)
+            if ok then
+                changed = true
+            else
+                table.insert(failed, file.path .. ": " .. (err or "unknown error"))
+            end
         end
+    end
+
+    if changed then
+        local position = session:cursor_position()
+        session:render()
+        session:restore_cursor(position)
+    end
+    if #failed > 0 then
+        vim.notify("[zdiff] could not expand:\n" .. table.concat(failed, "\n"), vim.log.levels.WARN)
     end
 end
 
----Find the zdiff buffer line showing `lnum` of `path`, closest match wins.
----@param ctx table zdiff render context
+---Put the cursor on the diff line closest to `lnum` of `path`, falling back to
+---the file's header line.
 ---@param path string absolute path
 ---@param lnum number line in the source file
----@return number|nil
-local function zdiff_line_for(ctx, path, lnum)
-    if not ctx.files or not ctx.line_map then
+local function jump_to_source(session, path, lnum)
+    local root = vim.uv.fs_realpath(session.model.root) or session.model.root
+    local real = vim.uv.fs_realpath(path) or path
+    local prefix = root .. "/"
+    if real:sub(1, #prefix) ~= prefix then
         return
     end
-    local idx = file_index(path, ctx.files)
-    if not idx then
-        return
-    end
+    local rel = real:sub(#prefix + 1)
 
-    local file = ctx.files[idx]
-    if file.expanded and file.hunk_status ~= "loaded" then
-        return
-    end
-
-    local best, best_distance
-    for line, map in pairs(ctx.line_map) do
-        if map.file_idx == idx and map.lnum and map.hunk_idx and map.line_idx then
-            local hunk = file.hunks[map.hunk_idx]
-            local diff_line = hunk and hunk.lines[map.line_idx]
-            -- deleted lines carry an old-side lnum, a different coordinate space
-            if diff_line and diff_line.type ~= "del" then
-                local distance = math.abs(map.lnum - lnum)
-                if not best_distance or distance < best_distance then
+    local rendered = session.rendered
+    local best, best_distance, header
+    for line, source in pairs(rendered.sources) do
+        if source.path == rel then
+            if rendered.file_lines[line] then
+                header = line
+            -- deleted lines carry an old-side line number, a different coordinate space
+            elseif not source.deleted and source.line then
+                local distance = math.abs(source.line - lnum)
+                if not best or distance < best_distance or (distance == best_distance and line < best) then
                     best, best_distance = line, distance
                 end
             end
         end
     end
 
-    return best or ctx.file_header_lines[idx]
+    local target = best or header
+    if target then
+        vim.api.nvim_win_set_cursor(0, { target, 0 })
+        vim.cmd("normal! zz")
+    end
 end
 
-local function zdiff_idle()
-    local ok, debug_state = pcall(function()
-        return require("zdiff")._debug_state()
-    end)
-    if not ok then
-        return true
+-- window -> buffer it showed before zdiff took it over
+local previous = {}
+
+---@param base? string zdiff base: nil/"" for uncommitted, a ref, or UNSTAGED
+local function open(base)
+    patch_zdiff()
+    local win = vim.api.nvim_get_current_win()
+    local buf = vim.api.nvim_get_current_buf()
+    local path, lnum = source_position()
+
+    require("zdiff").open(base)
+    local session = session_for(vim.api.nvim_get_current_buf())
+    if not session then
+        return -- not a repo / bad ref; zdiff already reported it
     end
-    return not debug_state.loading_files
-        and not debug_state.pending_render
-        and debug_state.pending_hunk_jobs == 0
-        and debug_state.pending_syntax_jobs == 0
+    if vim.bo[buf].filetype ~= "zdiff" then
+        previous[win] = buf
+    end
+
+    expand_all(session)
+    if path and lnum then
+        jump_to_source(session, path, lnum)
+    end
 end
 
----@class ZdiffFollow
----@field path string absolute path of the file to land on
----@field lnum number line in that file to land on
----@field deadline number uv timestamp after which the request is abandoned
----@field view_row number|nil screen row the target line is pinned to
-
----@type ZdiffFollow|nil
-local follow
-local applying = false
-local on_key_ns = vim.api.nvim_create_namespace("zdiff_follow_source")
-
-local function stop_following()
-    follow = nil
-    -- deferred so this is safe to call from inside the on_key callback itself
-    vim.schedule(function()
-        if not follow then
-            vim.on_key(nil, on_key_ns)
-        end
-    end)
-end
-
----Put the cursor on the requested source line, in the same tick as the render
----that produced `ctx`. zdiff rebuilds the buffer several times while diffs load
----asynchronously, and each rebuild clamps the cursor back to the top; correcting
----it here rather than from a timer keeps the jump off the screen.
----@param ctx table zdiff render context
-local function apply_follow(ctx)
-    if not follow or applying then
-        return
-    end
-    if (vim.uv or vim.loop).now() > follow.deadline then
-        return stop_following()
-    end
-
-    local win, buf = find_zdiff_win()
-    if not win or not buf then
-        return
-    end
-
-    local target = zdiff_line_for(ctx, follow.path, follow.lnum)
-    if not target or target > vim.api.nvim_buf_line_count(buf) then
-        return
-    end
-
-    if vim.api.nvim_win_get_cursor(win)[1] ~= target then
-        -- Centre on the first placement, then keep the target line on the same
-        -- screen row: later renders shift it as other files' diffs stream in, and
-        -- re-centring every time is what makes the window look like it jumps.
-        local height = vim.api.nvim_win_get_height(win)
-        follow.view_row = follow.view_row or math.min(target, math.floor(height / 2) + 1)
-        local topline = math.max(1, target - follow.view_row + 1)
-
-        applying = true
-        -- winrestview instead of `normal! zz`, which would trip the on_key guard
+local function close(win)
+    local prev = previous[win]
+    previous[win] = nil
+    if prev and vim.api.nvim_buf_is_valid(prev) then
+        vim.api.nvim_win_set_buf(win, prev)
+    else
         vim.api.nvim_win_call(win, function()
-            vim.fn.winrestview({ lnum = target, col = 0, topline = topline })
+            vim.cmd("enew")
         end)
-        applying = false
     end
 
-    if zdiff_idle() then
-        stop_following()
-    end
-end
-
--- zdiff keeps its render state private; the winbar hook it calls at the end of
--- every render is the only place it hands out the buffer line map.
-local hooked = false
-
-local function hook_renders()
-    if hooked then
-        return
-    end
-    hooked = true
-    local winbar = require("zdiff.winbar")
-    local update = winbar.update
-    winbar.update = function(ctx, win)
-        apply_follow(ctx)
-        return update(ctx, win)
-    end
-end
-
----@param path string absolute path
----@param lnum number line in the source file
-local function follow_source(path, lnum)
-    follow = {
-        path = path,
-        lnum = lnum,
-        deadline = (vim.uv or vim.loop).now() + 5000,
-    }
-    vim.on_key(function()
-        if follow then
-            stop_following()
-        end
-    end, on_key_ns)
-end
-
-local git_patched = false
--- Whether the open session wants the worktree compared against the index.
-local unstaged_session = false
--- Whether the mode currently being loaded is that unstaged one. zdiff routes
--- every mode change through a `diff` call before it loads any file content, so
--- the target seen there is authoritative for the `show` calls that follow.
-local unstaged_mode = false
-
----Rewrite a zdiff git invocation so its no-base-ref mode diffs the worktree
----against the index instead of HEAD, hiding changes that are already staged.
----@param args string[] argv after `git -C <root>`
----@return string[]
-local function rewrite_git_args(args)
-    if args[1] == "diff" then
-        -- zdiff puts the diff target after its options and before any `--`
-        for i = 2, #args do
-            local arg = args[i]
-            if arg == "--" then
-                break
-            elseif arg == "HEAD" then
-                unstaged_mode = unstaged_session
-                if unstaged_mode then
-                    args = vim.deepcopy(args)
-                    table.remove(args, i)
-                end
-                return args
-            elseif arg == "--cached" or arg:find("...", 1, true) then
-                unstaged_mode = false
-                return args
-            end
-        end
-    elseif args[1] == "show" and unstaged_mode and args[2] then
-        -- the old side of the diff is the index now, not the last commit
-        local path = args[2]:match("^HEAD:(.*)$")
-        if path then
-            args = vim.deepcopy(args)
-            args[2] = ":" .. path
-        end
-    end
-    return args
-end
-
-local function patch_git()
-    if git_patched then
-        return
-    end
-    git_patched = true
-    local git = require("zdiff.git")
-    for _, name in ipairs({ "run_lines", "run_async" }) do
-        local original = git[name]
-        git[name] = function(root, args, ...)
-            return original(root, rewrite_git_args(args), ...)
+    -- drop sessions nothing is showing, so the next open starts fresh
+    for _, session in pairs(require("zdiff")._sessions) do
+        if session:is_valid() and #vim.fn.win_findbuf(session.buf) == 0 then
+            vim.api.nvim_buf_delete(session.buf, { force = true })
         end
     end
 end
 
----Open zdiff, or close it if it is already showing in a window.
+---Open zdiff, or close it if it is already showing in this tab.
 ---@param base_ref? string git ref to diff against. nil compares against HEAD.
 ---@param opts? {unstaged?: boolean} compare the worktree against the index instead
 function M.toggle(base_ref, opts)
-    local zdiff = require("zdiff")
-    local _, buf = find_zdiff_win()
-    if not buf then
-        hook_renders()
-        patch_git()
-        unstaged_session = (opts or {}).unstaged == true
-        local path, lnum = source_position()
-        if path and lnum then
-            follow_source(path, lnum)
-        end
-        zdiff.open(base_ref)
+    local win = find_zdiff_win()
+    if win then
+        close(win)
         return
     end
+    open((opts or {}).unstaged and UNSTAGED or base_ref)
+end
 
-    -- zdiff's close() is private; its buffer-local close key is the only handle on it
-    local lhs = zdiff.config.keymaps.close
-    for _, map in ipairs(vim.api.nvim_buf_get_keymap(buf, "n")) do
-        if map.lhs == lhs and map.callback then
-            map.callback()
-            return
-        end
+---Close the zdiff buffer in the current window.
+function M.close()
+    close(vim.api.nvim_get_current_win())
+end
+
+---Switch between uncommitted changes and the default branch.
+function M.toggle_mode()
+    local base = (vim.b.zdiff or {}).base or ""
+    if base == "" or base == UNSTAGED then
+        open(DEFAULT_BRANCH)
+    else
+        open()
     end
 end
 

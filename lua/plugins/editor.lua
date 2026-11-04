@@ -48,43 +48,29 @@ return {
     {
         "martindur/zdiff.nvim",
         cmd = "Zdiff",
-        opts = {
-            -- Whether files are expanded by default
-            default_expanded = true,
-
-            -- Default branch for toggle_mode (m key)
-            default_branch = "main",
-
-            -- Keymap bindings (defaults)
-            keymaps = {
-                goto_file = "o",
-                toggle = "<Tab>",
-                close = "q",
-                refresh = "R",
-                toggle_mode = "m",
-                help = "?",
-                yank_ref = "gy",
-            },
-
-            -- Icons for UI elements
-            icons = {
-                collapsed = "",
-                expanded = "",
-                added = "+",
-                deleted = "-",
-                modified = "~",
-            },
-
-            -- Syntax highlighting strategy
-            syntax = {
-                -- "projection" parses old/new full-file snapshots and projects
-                -- captures onto unified diff lines. "hunk" keeps legacy behavior.
-                mode = "projection",
-                -- Skip projection when either old/new source exceeds this many lines.
-                -- 0 means unlimited.
-                max_lines = 8000,
-            },
-        },
+        -- zdiff no longer takes options or defines mappings (no opts here, or
+        -- lazy.nvim calls the deprecated setup()). Buffer mappings live in a
+        -- FileType autocmd; expansion/close/mode switching is in custom-utils.zdiff_buffer.
+        init = function()
+            vim.api.nvim_create_autocmd("FileType", {
+                pattern = "zdiff",
+                group = vim.api.nvim_create_augroup("custom_zdiff_keymaps", { clear = true }),
+                callback = function(event)
+                    local function map(lhs, rhs, desc)
+                        vim.keymap.set("n", lhs, rhs, { buffer = event.buf, silent = true, desc = desc })
+                    end
+                    map("o", "<cmd>ZdiffOpen<cr>", "Zdiff: open source")
+                    map("<Tab>", "<cmd>ZdiffToggle<cr>", "Zdiff: toggle file")
+                    map("R", "<cmd>ZdiffRefresh<cr>", "Zdiff: refresh")
+                    map("q", function()
+                        require("custom-utils.zdiff_buffer").close()
+                    end, "Zdiff: close")
+                    map("m", function()
+                        require("custom-utils.zdiff_buffer").toggle_mode()
+                    end, "Zdiff: toggle uncommitted/main")
+                end,
+            })
+        end,
         keys = {
             {
                 "<localleader>ge",
