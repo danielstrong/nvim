@@ -8,6 +8,7 @@
 --   * staged/unstaged signs and hunk labels in the HEAD view, and a sign plus
 --     staged/unstaged line counts on file headers in the HEAD and branch views
 --   * staging/unstaging/resetting the hunk (or file) under the cursor
+--   * a gitui-style "simple colors" mode (green/red text, no syntax highlighting)
 --
 -- zdiff has no public extension API, so this leans on: zdiff._sessions,
 -- zdiff.git.changes/patch, zdiff.render.render, zdiff.model.toggle_file,
@@ -462,6 +463,31 @@ local function decorate(session)
     end
 end
 
+-- Simple colors mode -----------------------------------------------------------
+--
+-- Like gitui: no treesitter syntax highlighting, context lines in the normal
+-- text color, added lines with a green foreground and deleted lines with a red
+-- foreground (instead of zdiff's DiffAdd/DiffDelete backgrounds). Set
+-- vim.g.zdiff_simple_colors = false to start in syntax mode; toggle with M.toggle_colors().
+
+local function simple_colors()
+    return vim.g.zdiff_simple_colors ~= false
+end
+
+local simple_groups = {
+    DiffAdd = "ZdiffSimpleAdd",
+    DiffDelete = "ZdiffSimpleDelete",
+}
+
+-- Prefer the treesitter diff groups, then Diagnostic Ok/Error (usually a
+-- colorscheme's bright green/red), then Added/Removed.
+local function define_simple_highlights()
+    link_highlight("ZdiffSimpleAdd", { "@diff.plus", "DiagnosticOk", "Added", "GitSignsAdd" })
+    link_highlight("ZdiffSimpleDelete", { "@diff.minus", "DiagnosticError", "Removed", "GitSignsDelete" })
+    -- unchanged lines; `default` keeps a colorscheme override (see colorscheme.lua)
+    vim.api.nvim_set_hl(0, "ZdiffSimpleContext", { link = "Normal", default = true })
+end
+
 local patched = false
 
 local function patch_zdiff()
@@ -469,6 +495,16 @@ local function patch_zdiff()
         return
     end
     patched = true
+
+    -- syntax mode only; the session looks this up on every render
+    local syntax = require("zdiff.syntax")
+    local syntax_highlights = syntax.highlights
+    syntax.highlights = function(...)
+        if simple_colors() then
+            return {}
+        end
+        return syntax_highlights(...)
+    end
 
     local Session = require("zdiff.session")
     local session_render = Session.render
@@ -498,6 +534,28 @@ local function patch_zdiff()
             rendered.lines[1] = "Unstaged changes"
         elseif model.base == STAGED then
             rendered.lines[1] = "Staged changes"
+        end
+        if simple_colors() then
+            -- background-colored +/- lines (and header counts) become foreground-only
+            define_simple_highlights()
+            for _, highlight in ipairs(rendered.highlights) do
+                highlight.group = simple_groups[highlight.group] or highlight.group
+            end
+            for file_index, hunk_rows in pairs(rendered.patch_rows) do
+                local patch = model.files[file_index].patch or {}
+                for hunk_index, rows in pairs(hunk_rows) do
+                    for line_index, line in ipairs(patch[hunk_index].lines) do
+                        if line.kind ~= "add" and line.kind ~= "delete" and rows[line_index] then
+                            table.insert(rendered.highlights, {
+                                line = rows[line_index],
+                                group = "ZdiffSimpleContext",
+                                start_col = 0,
+                                end_col = -1,
+                            })
+                        end
+                    end
+                end
+            end
         end
         return rendered
     end
@@ -796,6 +854,24 @@ end
 function M.toggle_staged()
     local base = (vim.b.zdiff or {}).base or ""
     open(base == UNSTAGED and STAGED or UNSTAGED)
+end
+
+---Switch between simple colors (green/red text, no syntax) and syntax highlighting,
+---re-rendering every open zdiff buffer.
+function M.toggle_colors()
+    vim.g.zdiff_simple_colors = not simple_colors()
+    patch_zdiff()
+    for _, session in pairs(require("zdiff")._sessions) do
+        if session:is_valid() and session.rendered then
+            local current = session:is_current()
+            local position = current and session:cursor_position()
+            session:render()
+            if current then
+                session:restore_cursor(position)
+            end
+        end
+    end
+    vim.notify("[zdiff] " .. (simple_colors() and "simple colors" or "syntax highlighting"))
 end
 
 ---Hook zdiff before its first render. Call from the zdiff FileType autocmd so

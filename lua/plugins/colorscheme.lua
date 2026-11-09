@@ -98,6 +98,10 @@ return {
                     DiffTextAdd = { bg = "#2B3328" },
 
                     GitSignsCurrentLineBlame = { fg = "#cccccc", italic = true },
+                    -- unchanged lines in zdiff's simple colors mode (custom-utils/zdiff_buffer.lua)
+                    ZdiffSimpleContext = { fg = colors.palette.oldWhite },
+                    -- ZdiffSimpleContext = { fg = colors.palette.katanaGray },
+                    -- ZdiffSimpleContext = { fg = colors.palette.fujiGray },
                     SpellBad = { fg = "#E82424" },
                     SpellCap = { fg = "#FF9E3B" },
                     SpellRare = { fg = "#7E9CD8" },
