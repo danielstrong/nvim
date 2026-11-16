@@ -1050,12 +1050,12 @@ local function hunk_action(action)
     end
     local base = session.model.base
     if action == "unstage" and base ~= "" and base ~= STAGED then
-        warn("unstaging works in the HEAD (<localleader>gt) and staged (<localleader>ga) views")
+        warn("unstaging only works in the HEAD and staged views; switch views to unstage")
         return
     end
     if action == "reset" and base == STAGED then
         -- staged hunks end at the index; there is no worktree change here to discard
-        warn("reset discards unstaged changes; use the HEAD (<localleader>gt) or unstaged (<localleader>gT) view")
+        warn("reset discards unstaged changes; switch to the HEAD or unstaged view to reset")
         return
     end
     local file, hunk, err = hunk_at_cursor(session)

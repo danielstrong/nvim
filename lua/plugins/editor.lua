@@ -100,13 +100,6 @@ return {
             {
                 "<localleader>gT",
                 function()
-                    require("custom-utils.zdiff_buffer").toggle(nil, { unstaged = true })
-                end,
-                desc = "Zdiff (unstaged)",
-            },
-            {
-                "<localleader>ga",
-                function()
                     require("custom-utils.zdiff_buffer").toggle(nil, { staged = true })
                 end,
                 desc = "Zdiff (staged)",
@@ -114,12 +107,19 @@ return {
             {
                 "<localleader>gt",
                 function()
+                    require("custom-utils.zdiff_buffer").toggle(nil, { unstaged = true })
+                end,
+                desc = "Zdiff (unstaged)",
+            },
+            {
+                "<localleader>ga",
+                function()
                     require("custom-utils.zdiff_buffer").toggle()
                 end,
                 desc = "Zdiff (vs HEAD)",
             },
             {
-                "<localleader>gW",
+                "<localleader>gA",
                 function()
                     require("custom-utils.zdiff_buffer").toggle("main")
                 end,
