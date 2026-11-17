@@ -158,6 +158,7 @@ end
 
 local SIGN = "▎"
 local stage_ns = vim.api.nvim_create_namespace("custom_zdiff_stage")
+local row_ns = vim.api.nvim_create_namespace("custom_zdiff_rows")
 
 local function warn(message)
     vim.notify("[zdiff] " .. message, vim.log.levels.WARN)
@@ -467,17 +468,51 @@ end
 --
 -- Like gitui: no treesitter syntax highlighting, context lines in the normal
 -- text color, added lines with a green foreground and deleted lines with a red
--- foreground (instead of zdiff's DiffAdd/DiffDelete backgrounds). Set
--- vim.g.zdiff_simple_colors = false to start in syntax mode; toggle with M.toggle_colors().
+-- foreground (instead of zdiff's DiffAdd/DiffDelete backgrounds). Syntax mode is
+-- the default; set vim.g.zdiff_simple_colors = true to start in simple colors
+-- mode. Toggle with M.toggle_colors().
+--
+-- The toggle is remembered in vim.g.ZDIFF_SIMPLE_COLORS (1/0): all-caps globals
+-- are saved to ShaDa (needs `!` in 'shada', which is the default). ShaDa loads
+-- after init.lua, so only read it lazily. Once saved it wins over
+-- vim.g.zdiff_simple_colors; `:unlet g:ZDIFF_SIMPLE_COLORS | wshada!` resets it.
 
 local function simple_colors()
-    return vim.g.zdiff_simple_colors ~= false
+    local saved = vim.g.ZDIFF_SIMPLE_COLORS
+    if saved ~= nil then
+        return saved ~= 0
+    end
+    return vim.g.zdiff_simple_colors == true
 end
 
 local simple_groups = {
     DiffAdd = "ZdiffSimpleAdd",
     DiffDelete = "ZdiffSimpleDelete",
 }
+
+---Syntax mode: zdiff only paints DiffAdd/DiffDelete behind the text, so give
+---each added/deleted row a full-width line highlight.
+local function decorate_rows(session)
+    local buf = session.buf
+    vim.api.nvim_buf_clear_namespace(buf, row_ns, 0, -1)
+    local model, rendered = session.model, session.rendered
+    if simple_colors() or not rendered then
+        return
+    end
+    for file_index, hunk_rows in pairs(rendered.patch_rows) do
+        local patch = model.files[file_index].patch or {}
+        for hunk_index, rows in pairs(hunk_rows) do
+            for line_index, line in ipairs(patch[hunk_index].lines) do
+                local group = line.kind == "add" and "DiffAdd" or line.kind == "delete" and "DiffDelete" or nil
+                if group and rows[line_index] then
+                    vim.api.nvim_buf_set_extmark(buf, row_ns, rows[line_index] - 1, 0, {
+                        line_hl_group = group,
+                    })
+                end
+            end
+        end
+    end
+end
 
 -- Prefer the treesitter diff groups, then Diagnostic Ok/Error (usually a
 -- colorscheme's bright green/red), then Added/Removed.
@@ -510,6 +545,10 @@ local function patch_zdiff()
     local session_render = Session.render
     Session.render = function(self)
         session_render(self)
+        local rows_ok, rows_err = pcall(decorate_rows, self)
+        if not rows_ok then
+            warn("could not draw diff rows: " .. tostring(rows_err))
+        end
         local ok, err = pcall(decorate, self)
         if not ok then
             warn("could not draw staged state: " .. tostring(err))
@@ -859,7 +898,8 @@ end
 ---Switch between simple colors (green/red text, no syntax) and syntax highlighting,
 ---re-rendering every open zdiff buffer.
 function M.toggle_colors()
-    vim.g.zdiff_simple_colors = not simple_colors()
+    -- number, not boolean: ShaDa round-trips numbers reliably; saved on exit
+    vim.g.ZDIFF_SIMPLE_COLORS = simple_colors() and 0 or 1
     patch_zdiff()
     for _, session in pairs(require("zdiff")._sessions) do
         if session:is_valid() and session.rendered then
