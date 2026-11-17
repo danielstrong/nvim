@@ -1042,6 +1042,70 @@ local function apply_hunk(session, file, hunk, action)
     return git_run(root, args, build_patch(diff, selected, spec.fixed))
 end
 
+-- Undo -----------------------------------------------------------------------
+--
+-- Every stage/unstage records the index entries (mode, blob, stage) of the
+-- paths it touched, before and after. Undo writes the "before" entries back with
+-- `git update-index --index-info`, so it reverts exactly that operation, hunk or
+-- whole file, without touching the worktree. Redo writes the "after" entries back.
+-- Undo moves a step onto the redo stack and redo moves it back; a new
+-- stage/unstage clears the redo stack, like vim's undo. One pair of stacks per
+-- repo, shared by all views; resets (D) change the worktree, not the index, so
+-- they are not recorded.
+
+local MAX_UNDO = 100
+---@alias ZdiffUndoEntry {action: string, what: string, path: string, paths: string[], before: string, after: string}
+---@type table<string, ZdiffUndoEntry[]>
+local undo_stacks = {}
+---@type table<string, ZdiffUndoEntry[]>
+local redo_stacks = {}
+
+---`git ls-files --stage -z` records for `paths`, in the format --index-info reads.
+local function index_entries(root, paths)
+    return git_run(root, vim.list_extend({ "--literal-pathspecs", "ls-files", "--stage", "-z", "--" }, paths))
+end
+
+---Replace the index entries of `paths` with `entries` (from index_entries).
+local function restore_index(root, paths, entries)
+    local format = git_run(root, { "rev-parse", "--show-object-format" })
+    local null_oid = string.rep("0", vim.trim(format or "") == "sha256" and 64 or 40)
+    -- mode 0 drops every entry for the path, then the saved entries go back in
+    local records = {}
+    for _, path in ipairs(paths) do
+        table.insert(records, "0 " .. null_oid .. "\t" .. path .. "\0")
+    end
+    return git_run(root, { "update-index", "-z", "--index-info" }, table.concat(records) .. entries)
+end
+
+local function push(stacks, root, entry)
+    local stack = stacks[root] or {}
+    stacks[root] = stack
+    table.insert(stack, entry)
+    if #stack > MAX_UNDO then
+        table.remove(stack, 1)
+    end
+end
+
+---Record a new stage/unstage; this branches history, so pending redos are dropped.
+local function push_undo(root, entry)
+    push(undo_stacks, root, entry)
+    redo_stacks[root] = nil
+end
+
+---Refresh the session, keeping the cursor on the same buffer row and the window
+---scrolled the same. zdiff's refresh puts the cursor back on the same source
+---line and falls back to the file header when that line is gone (e.g. the hunk
+---just left the unstaged view); this lets whatever followed slide up instead.
+local function refresh_in_place(session)
+    local view = vim.fn.winsaveview()
+    session:refresh()
+    if session:is_current() then
+        view.lnum = math.min(view.lnum, vim.api.nvim_buf_line_count(session.buf))
+        view.topline = math.min(view.topline, view.lnum)
+        vim.fn.winrestview(view)
+    end
+end
+
 ---@param action "stage"|"unstage"|"reset"
 local function hunk_action(action)
     local session = session_for(vim.api.nvim_get_current_buf())
@@ -1070,6 +1134,8 @@ local function hunk_action(action)
     end
 
     local root = session.model.root
+    local paths = file_paths(file)
+    local before = action ~= "reset" and index_entries(root, paths) or nil
     local ok
     if file.status == "?" then
         if action == "unstage" then
@@ -1111,7 +1177,83 @@ local function hunk_action(action)
             vim.cmd.checktime(tostring(buf))
         end
     end
-    session:refresh()
+    if before then
+        local after = index_entries(root, paths)
+        if after and after ~= before then
+            push_undo(root, {
+                action = action,
+                what = (hunk and file.status ~= "?") and "hunk" or "file",
+                path = file.path,
+                paths = paths,
+                before = before,
+                after = after,
+            })
+        end
+    end
+    refresh_in_place(session)
+end
+
+---Pop the top step off one stack, write its index state back, and push it onto
+---the other. Asks first if the files' index entries are no longer what the step
+---left them as (e.g. staged outside zdiff).
+---@param redo boolean
+local function step_history(redo)
+    local session = session_for(vim.api.nvim_get_current_buf())
+    if not session or not session.rendered then
+        return
+    end
+    local root = session.model.root
+    local name = redo and "redo" or "undo"
+    local from = redo and redo_stacks or undo_stacks
+    local to = redo and undo_stacks or redo_stacks
+    local stack = from[root] or {}
+    local entry = stack[#stack]
+    if not entry then
+        vim.notify("[zdiff] nothing to " .. name)
+        return
+    end
+    -- undo goes after -> before, redo goes before -> after
+    local expected = redo and entry.before or entry.after
+    local wanted = redo and entry.after or entry.before
+
+    local current, err = index_entries(root, entry.paths)
+    if not current then
+        warn("could not read the index: " .. (err or "unknown error"))
+        return
+    end
+    if current ~= expected then
+        local choice = vim.fn.confirm(entry.path .. " changed in the index since then. " .. (redo and "Redo" or "Undo") .. " anyway?", "&Yes\n&No\n&Drop this " .. name .. " step", 2)
+        if choice == 3 then
+            table.remove(stack)
+            vim.notify("[zdiff] dropped " .. name .. " step for " .. entry.path)
+            return
+        elseif choice ~= 1 then
+            return
+        end
+    end
+
+    local ok
+    ok, err = restore_index(root, entry.paths, wanted)
+    if not ok then
+        warn(name .. " failed: " .. (err or "git failed"))
+        return
+    end
+    table.remove(stack)
+    push(to, root, entry)
+    refresh_in_place(session)
+    local verb = entry.action == "stage" and "staging" or "unstaging"
+    local target = entry.what == "hunk" and ("hunk in " .. entry.path) or entry.path
+    vim.notify(string.format("[zdiff] %s %s %s (%d more to %s)", redo and "redid" or "undid", verb, target, #stack, name))
+end
+
+---Undo the most recent stage/unstage in this repo (repeat to keep going back).
+function M.undo()
+    step_history(false)
+end
+
+---Redo the most recently undone stage/unstage (repeat to keep going forward).
+function M.redo()
+    step_history(true)
 end
 
 ---Whether the hunk (or, with no hunk, the file) under the cursor still has
