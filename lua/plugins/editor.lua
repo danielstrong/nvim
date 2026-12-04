@@ -104,14 +104,14 @@ return {
         end,
         keys = {
             {
-                "<localleader>gT",
+                "<localleader>gF",
                 function()
                     require("custom-utils.zdiff_buffer").toggle(nil, { staged = true })
                 end,
                 desc = "Zdiff (staged)",
             },
             {
-                "<localleader>gt",
+                "<localleader>gf",
                 function()
                     require("custom-utils.zdiff_buffer").toggle(nil, { unstaged = true })
                 end,
@@ -1289,7 +1289,7 @@ return {
                     end
                 end
 
-                -- "base" (gf) or "last_commit" (gF), tagged on the diff window when opened
+                -- "base" (gt) or "last_commit" (gT), tagged on the diff window when opened
                 local function open_gitsigns_diff(kind)
                     gs.diffthis(kind == "last_commit" and "~" or nil, nil, function()
                         vim.schedule(function()
@@ -1316,11 +1316,11 @@ return {
                     end
                 end
 
-                map("n", "<localleader>gf", function()
+                map("n", "<localleader>gt", function()
                     toggle_gitsigns_diff("base")
                 end, "Diff This (against current hunk base)")
 
-                map("n", "<localleader>gF", function()
+                map("n", "<localleader>gT", function()
                     toggle_gitsigns_diff("last_commit")
                 end, "Diff This (against last commit)")
 
