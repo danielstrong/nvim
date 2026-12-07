@@ -85,23 +85,23 @@ map("n", "=zg", "mggg=G'g", { noremap = true, desc = "Format File with =" })
 
 -- Search and Replace
 -- to use: yank the replacement text, search the target text, then use this keymap
-map("n", "<localleader>r/", ":%s//<C-r>//gc<left><left><left>", { noremap = true, desc = "Find and replace search" })
+map("n", "<localleader>R/", ":%s//<C-r>//gc<left><left><left>", { noremap = true, desc = "Find and replace search" })
 
 -- Incremental Rename
 -- to use: put cursor over target word, use this keymap, then type in replacement text
-map("n", "<localleader>rn", '"hyiw:%s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace word incremental" })
-map("n", "<localleader>rN", '"hyiw:cfdo %s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace word incremental (quickfix)" })
+map("n", "<localleader>Rn", '"hyiw:%s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace word incremental" })
+map("n", "<localleader>RN", '"hyiw:cfdo %s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace word incremental (quickfix)" })
 -- to use: visually select the target word, use this keymap, the type in replacement text
-map("x", "<localleader>rn", '"hy:%s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace visually incremental" })
-map("x", "<localleader>rN", '"hy:cfdo %s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace visually incremental (quickfix)" })
+map("x", "<localleader>Rn", '"hy:%s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace visually incremental" })
+map("x", "<localleader>RN", '"hy:cfdo %s!<C-r>h!!gc<left><left><left><C-r>h', { noremap = true, desc = "Find and replace visually incremental (quickfix)" })
 --
 -- Rename All
 -- to use: put cursor over target word, use this keymap, then type in replacement text
-map("n", "<localleader>ra", '"hyiw:%s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace word all" })
-map("n", "<localleader>rA", '"hyiw:cfdo %s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace word all (quickfix)" })
+map("n", "<localleader>Ra", '"hyiw:%s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace word all" })
+map("n", "<localleader>RA", '"hyiw:cfdo %s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace word all (quickfix)" })
 -- to use: visually select the target word, use this keymap, the type in replacement text
-map("x", "<localleader>ra", '"hy:%s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace visually all" })
-map("x", "<localleader>rA", '"hy:cfdo %s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace visually all (quickfix)" })
+map("x", "<localleader>Ra", '"hy:%s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace visually all" })
+map("x", "<localleader>RA", '"hy:cfdo %s!<C-r>h!!g<left><left><C-r>h', { noremap = true, desc = "Find and replace visually all (quickfix)" })
 
 map("n", "#", "gcc", { remap = true, desc = "Toggle line comment" })
 map("x", "#", "gc", { remap = true, desc = "Toggle comment" })

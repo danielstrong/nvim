@@ -134,6 +134,36 @@ return {
         },
     },
     {
+        "smnatale/remark.nvim",
+        opts = {
+            -- open = "vsplit", -- where :RemarkView opens: "vsplit", "split", "tab", "current"
+            -- snippets = true, -- include the commented code
+            -- signs = true,
+            -- sign_text = "▎",
+            virtual_text = true, -- the first line of each remark at the end of its code
+            github = {
+                mode = "copy", -- "run" creates the pending review w/o copy-pasting
+                open = false, -- w/ "run", open the PR in the browser to submit the review
+            },
+        },
+        keys = {
+            { "<localleader>re", "<cmd>RemarkStart<cr>", desc = "Remark Start", mode = { "n" } },
+            { "<localleader>rE", "<cmd>RemarkClear<cr>", desc = "Remark Clear", mode = { "n" } },
+            { "<localleader>rs", "<cmd>RemarkComment<cr>", desc = "Remark Comment", mode = { "n", "x" } },
+            { "<localleader>rS", "<cmd>RemarkComment!<cr>", desc = "Remark Comment File", mode = { "n" } },
+            { "<localleader>rW", "<cmd>RemarkEdit<cr>", desc = "Remark Edit Comment", mode = { "n" } },
+            { "<localleader>rx", "<cmd>RemarkDelete<cr>", desc = "Remark Delete Comment", mode = { "n" } },
+            { "<localleader>rd", "<cmd>RemarkDone<cr>", desc = "Remark Done", mode = { "n" } },
+            { "<localleader>rw", "<cmd>RemarkComments<cr>", desc = "Remark Comments", mode = { "n" } },
+            { "<localleader>rf", "<cmd>RemarkView<cr>", desc = "Remark View", mode = { "n" } },
+            { "<localleader>ro", "<cmd>RemarkExport clipboard<cr>", desc = "Remark Export clipboard", mode = { "n" } },
+            { "<localleader>rO", "<cmd>RemarkExport buffer<cr>", desc = "Remark Export buffer", mode = { "n" } },
+            { "<localleader>rj", "<cmd>RemarkExport quickfix<cr>", desc = "Remark Export quickfix", mode = { "n" } },
+            { "<localleader>rJ", "<cmd>RemarkExport loclist<cr>", desc = "Remark Export loclist", mode = { "n" } },
+            { "<localleader>rk", "<cmd>RemarkExport github<cr>", desc = "Remark Export github", mode = { "n" } },
+        },
+    },
+    {
         "folke/snacks.nvim",
         -- enabled = false,
         -- @type snacks.Config
@@ -1704,9 +1734,9 @@ return {
                     { keys = "<localleader>j", desc = "+Copy Store", mode = { "n", "x" } },
                     { keys = "<localleader>k", desc = "+Language Tools", mode = { "n", "x" } },
                     { keys = "<localleader>n", desc = "+Nvim", mode = { "n", "x" } },
-                    { keys = "<localleader>r", desc = "+Replace Text", mode = { "n", "x" } },
+                    { keys = "<localleader>R", desc = "+Replace Text", mode = { "n", "x" } },
                     { keys = "<localleader>o", desc = "+Diffview", mode = { "n", "x" } },
-                    { keys = "<localleader>r", desc = "+Replace", mode = { "n", "x" } },
+                    { keys = "<localleader>r", desc = "+Remark", mode = { "n", "x" } },
                     { keys = "<localleader>u", desc = "+UI", mode = { "n", "x" } },
                     { keys = "<localleader>w", desc = "+Windows", mode = { "n", "x" } },
                     { keys = "<localleader>wm", desc = "+Move Window", mode = { "n", "x" } },

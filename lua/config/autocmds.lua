@@ -148,20 +148,11 @@ vim.api.nvim_create_autocmd("VimEnter", {
 require("custom-utils.lsp_progress").setup()
 
 -- Relative line numbers in visual/visual-line/visual-block modes only
-vim.api.nvim_create_autocmd("ModeChanged", {
-    group = augroup("visual_relativenumber"),
-    pattern = { "*:[vV\22]*", "[vV\22]*:*" },
-    callback = function()
-        vim.wo.relativenumber = vim.v.event.new_mode:find("^[vV\22]") ~= nil
-    end,
-})
-
 -- vim.api.nvim_create_autocmd("ModeChanged", {
 --     group = augroup("visual_relativenumber"),
---     pattern = "*",
+--     pattern = { "*:[vV\22]*", "[vV\22]*:*" },
 --     callback = function()
---         local mode = vim.fn.mode()
---         vim.wo.relativenumber = vim.wo.number and (mode == "V" or mode == "\22")
+--         vim.wo.relativenumber = vim.v.event.new_mode:find("^[vV\22]") ~= nil
 --     end,
 -- })
 

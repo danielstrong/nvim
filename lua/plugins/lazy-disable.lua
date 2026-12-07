@@ -60,7 +60,7 @@ return {
                 { "<C-q>m", group = "Move Tab", mode = { "n", "x" } },
                 { "<localleader>t", group = "Tabs", mode = { "n", "x" } },
                 { "<localleader>tm", group = "Move Tab", mode = { "n", "x" } },
-                { "<localleader>r", group = "Replace", mode = { "n", "x" } },
+                { "<localleader>R", group = "Replace", mode = { "n", "x" } },
                 { "<localleader>u", group = "UI", mode = { "n", "x" } },
                 { "<localleader>z", group = "Session", mode = { "n", "x" } },
                 { "Z", group = "File", mode = { "n", "x" } },
