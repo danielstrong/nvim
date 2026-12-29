@@ -2,6 +2,7 @@
 -- ~/.local/share/nvim/lazy/LazyVim/lua/lazyvim/config/options.lua
 vim.g.mapleader = "|"
 vim.g.maplocalleader = "\\"
+-- vim.g.lazyvim_lua_lsp = "emmylua_ls"
 
 vim.g.snacks_animate = false
 -- vim.g.lazyvim_ui_statuscolumn = false
@@ -19,6 +20,8 @@ vim.g.lazyvim_eslint_auto_format = false
 -- vim.opt_local.spell = true
 --
 -- enable coreui2  see :help ui2
+vim.opt.messagesopt:append({ "timeout:4000", "maxheight:1" })
+
 require("vim._core.ui2").enable({
     enable = true,
     msg = {
@@ -32,14 +35,14 @@ require("vim._core.ui2").enable({
         --     --verbose = "pager",
         -- },
         cmd = {
-            height = 1, -- Maximum height while expanded
+            -- height = 1, -- Maximum height while expanded
         },
         -- dialog = { -- Options related to dialog window.
         --     height = 1, -- Maximum height.
         -- },
         msg = { -- Options related to msg window.
             height = 1, -- Maximum height.
-            timeout = 4000, -- Time a message is visible in the message window.
+            -- timeout = 4000, -- Time a message is visible in the message window.
         },
         pager = {
             height = 15,
@@ -47,12 +50,11 @@ require("vim._core.ui2").enable({
     },
 })
 
-local opt = vim.opt
--- opt.title = true
--- opt.titlestring = "hii"
-opt.cmdheight = 1 -- keep the cmdline row reserved/stable instead of floating over the buffer (see laststatus=0 below for the space savings)
-opt.autowrite = false
-opt.autoread = true
+-- vim.opt.title = true
+-- vim.opt.titlestring = "hii"
+vim.opt.cmdheight = 1 -- keep the cmdline row reserved/stable instead of floating over the buffer (see laststatus=0 below for the space savings)
+vim.opt.autowrite = false
+vim.opt.autoread = true
 -- only set clipboard if not in ssh, to make sure the OSC 52
 -- integration works automatically.
 
@@ -69,13 +71,13 @@ if vim.env.SSH_CONNECTION then
         },
     }
 end
-opt.clipboard = "unnamedplus"
-opt.completeopt = "menu,menuone,noselect"
-opt.conceallevel = 0 -- disable concealing markup in markdown files and similiar
-opt.confirm = true -- Confirm to save changes before exiting modified buffer
-opt.cursorline = true -- Enable highlighting of the current line
-opt.expandtab = true -- Use spaces instead of tabs
--- opt.fillchars = {
+vim.opt.clipboard = "unnamedplus"
+vim.opt.completeopt = "menu,menuone,noselect"
+vim.opt.conceallevel = 0 -- disable concealing markup in markdown files and similiar
+vim.opt.confirm = true -- Confirm to save changes before exiting modified buffer
+vim.opt.cursorline = true -- Enable highlighting of the current line
+vim.opt.expandtab = true -- Use spaces instead of tabs
+-- vim.opt.fillchars = {
 --     foldopen = "",
 --     foldclose = "",
 --     fold = " ",
@@ -83,7 +85,7 @@ opt.expandtab = true -- Use spaces instead of tabs
 --     diff = "╱",
 --     eob = " ",
 -- }
-opt.fillchars = {
+vim.opt.fillchars = {
     foldopen = "▼",
     foldclose = "▶",
     horiz = "─",
@@ -92,26 +94,26 @@ opt.fillchars = {
     diff = " ",
     eob = "~",
 }
-opt.foldlevel = 99
-opt.backup = false
-opt.writebackup = false
-opt.foldmethod = "indent"
-opt.foldtext = ""
-opt.formatexpr = "v:lua.LazyVim.format.formatexpr()"
-opt.formatoptions = "jcroqlnt" -- this was here as a comment before: tcqj
--- opt.formatoptions = "jcroqln" -- this was here as a comment before: tcqj -- then after this is was this: jcroqlnt -- current version has no t to prevent it from wrapping when typing, not sure if this has negative effects with lsp auto format..
--- opt.textwidth = 80
-opt.grepformat = "%f:%l:%c:%m"
-opt.grepprg = "rg --vimgrep"
-opt.ignorecase = true -- Ignore case
-opt.inccommand = "split" --nosplit -- preview incremental substitute
-opt.jumpoptions = "view"
--- opt.showtabline = 0
-opt.laststatus = 0 -- no per-window statusline; custom statusbar is merged into the cmdline row via 'ruler'/'rulerformat' below
-opt.linebreak = true -- Wrap lines at convenient points
-opt.list = false
--- opt.listchars = { tab = "» ", trail = "·", nbsp = "␣", extends = "…" }
--- opt.listchars = {
+vim.opt.foldlevel = 99
+vim.opt.backup = false
+vim.opt.writebackup = false
+vim.opt.foldmethod = "indent"
+vim.opt.foldtext = ""
+vim.opt.formatexpr = "v:lua.LazyVim.format.formatexpr()"
+vim.opt.formatoptions = "jcroqlnt" -- this was here as a comment before: tcqj
+-- vim.opt.formatoptions = "jcroqln" -- this was here as a comment before: tcqj -- then after this is was this: jcroqlnt -- current version has no t to prevent it from wrapping when typing, not sure if this has negative effects with lsp auto format..
+-- vim.opt.textwidth = 80
+vim.opt.grepformat = "%f:%l:%c:%m"
+vim.opt.grepprg = "rg --vimgrep"
+vim.opt.ignorecase = true -- Ignore case
+vim.opt.inccommand = "split" --nosplit -- preview incremental substitute
+vim.opt.jumpoptions = "view"
+-- vim.opt.showtabline = 0
+vim.opt.laststatus = 0 -- no per-window statusline; custom statusbar is merged into the cmdline row via 'ruler'/'rulerformat' below
+vim.opt.linebreak = true -- Wrap lines at convenient points
+vim.opt.list = false
+-- vim.opt.listchars = { tab = "» ", trail = "·", nbsp = "␣", extends = "…" }
+-- vim.opt.listchars = {
 --     tab = "▸ ",
 --     trail = "·",
 --     extends = "»",
@@ -119,7 +121,7 @@ opt.list = false
 --     nbsp = "¬",
 --     eol = "↲",
 -- }
--- opt.listchars = {
+-- vim.opt.listchars = {
 --     tab = "» ",
 --     trail = "·",
 --     eol = "¬",
@@ -129,7 +131,7 @@ opt.list = false
 --     lead = " ",
 --     multispace = "· ",
 -- }
-opt.listchars = {
+vim.opt.listchars = {
     tab = "▸ ",
     trail = "·",
     lead = "·",
@@ -139,55 +141,55 @@ opt.listchars = {
     precedes = "❮",
     multispace = "» ",
 }
-opt.mouse = "a" -- Enable mouse mode
-opt.number = true -- Print line number
-opt.pumblend = 10 -- Popup blend
-opt.pumheight = 10 -- Maximum number of entries in a popup
-opt.swapfile = false
-opt.relativenumber = false -- Relative line numbers
-opt.ruler = true -- shown on the cmdline row (laststatus=0), formatted via 'rulerformat' below
-opt.scrolloff = 4 -- Lines of context
+vim.opt.mouse = "a" -- Enable mouse mode
+vim.opt.number = true -- Print line number
+vim.opt.pumblend = 10 -- Popup blend
+vim.opt.pumheight = 10 -- Maximum number of entries in a popup
+vim.opt.swapfile = false
+vim.opt.relativenumber = false -- Relative line numbers
+vim.opt.ruler = true -- shown on the cmdline row (laststatus=0), formatted via 'rulerformat' below
+vim.opt.scrolloff = 4 -- Lines of context
 -- opt.sessionoptions = { "buffers", "curdir", "tabpages", "winsize", "help", "globals", "skiprtp", "folds" }
 -- opt.sessionoptions = { "buffers", "curdir", "tabpages", "winsize", "winpos", "help", "globals", "skiprtp", "folds", "localoptions" }
 -- opt.sessionoptions = { "buffers", "curdir", "tabpages", "winsize", "winpos", "help", "folds", "globals", "localoptions" }
-opt.sessionoptions = { "buffers", "curdir", "tabpages", "winsize", "winpos", "help", "globals", "localoptions" }
+vim.opt.sessionoptions = { "buffers", "curdir", "tabpages", "winsize", "winpos", "help", "globals", "localoptions" }
 --vim.o.sessionoptions = "blank,buffers,curdir,folds,help,tabpages,winsize,winpos,terminal,localoptions"
 -- opt.sessionoptions = { "blank", "buffers", "curdir", "folds", "help", "tabpages", "winsize", "winpos", "terminal", "localoptions" }
-opt.shortmess:append({ S = false, W = true, I = true, c = true, C = true })
-opt.showmode = false -- Dont show mode, use colors in statusline instead
-opt.sidescrolloff = 8 -- Columns of context
-opt.signcolumn = "yes" -- Always show the signcolumn, otherwise it would shift the text each time
-opt.smartcase = true -- Don't ignore case with capitals
-opt.smartindent = true -- Insert indents automatically
-opt.smoothscroll = false
-opt.spelllang = { "en" }
-opt.splitbelow = true -- Put new windows below current
-opt.splitkeep = "screen"
-opt.splitright = true -- Put new windows right of current
-opt.statuscolumn = [[%!v:lua.LazyVim.statuscolumn()]]
-opt.tabstop = 2 -- Number of spaces tabs count for — how many columns wide an actual <Tab> character (\t) is displayed as. Purely visual for existing tabs in the file.
-opt.softtabstop = 2 -- Number of spaces tabs count for — how many columns the <Tab> key and <BS> move/delete in insert mode, when editing. With your config (expandtab likely on elsewhere), pressing Tab inserts spaces up to this width, and Backspace removes that many as if it were one tabstop.
-opt.shiftwidth = 2 -- Size of an indent — how many columns autoindent operations use: >>, <<, ==, and smartindent/autoindent behavior. This is what controls indent width when Neovim auto-indents code.
+vim.opt.shortmess:append({ S = false, W = true, I = true, c = true, C = true })
+vim.opt.showmode = false -- Dont show mode, use colors in statusline instead
+vim.opt.sidescrolloff = 8 -- Columns of context
+vim.opt.signcolumn = "yes" -- Always show the signcolumn, otherwise it would shift the text each time
+vim.opt.smartcase = true -- Don't ignore case with capitals
+vim.opt.smartindent = true -- Insert indents automatically
+vim.opt.smoothscroll = false
+vim.opt.spelllang = { "en" }
+vim.opt.splitbelow = true -- Put new windows below current
+vim.opt.splitkeep = "screen"
+vim.opt.splitright = true -- Put new windows right of current
+vim.opt.statuscolumn = [[%!v:lua.LazyVim.statuscolumn()]]
+vim.opt.tabstop = 2 -- Number of spaces tabs count for — how many columns wide an actual <Tab> character (\t) is displayed as. Purely visual for existing tabs in the file.
+vim.opt.softtabstop = 2 -- Number of spaces tabs count for — how many columns the <Tab> key and <BS> move/delete in insert mode, when editing. With your config (expandtab likely on elsewhere), pressing Tab inserts spaces up to this width, and Backspace removes that many as if it were one tabstop.
+vim.opt.shiftwidth = 2 -- Size of an indent — how many columns autoindent operations use: >>, <<, ==, and smartindent/autoindent behavior. This is what controls indent width when Neovim auto-indents code.
 --  In short: tabstop = display width of literal tabs, softtabstop = editing behavior for the Tab/Backspace keys, shiftwidth = indentation commands. All three are set to 4 here so they behave consistently, but they're independent settings that can diverge
 --  (e.g., tabstop=8, softtabstop=4, shiftwidth=4 is a common combo for files with real tabs but 4-space visual indents).
-opt.shiftround = true -- Round indent
-opt.breakindent = true -- default for lazyvim was false
-opt.termguicolors = true -- True color support
-opt.timeoutlen = 1000
-opt.timeout = false
-opt.ttimeoutlen = vim.g.is_mac and 0 or 15
-opt.ttimeout = true
--- opt.ttimeout = not vim.g.is_mac
--- opt.ttimeoutlen = vim.g.is_mac and 0 or 0
--- opt.ttimeout = true
--- opt.ttimeoutlen = vim.g.is_mac and 0 or 0
-opt.undofile = true
-opt.undolevels = 10000
-opt.updatetime = 200 -- Save swap file and trigger CursorHold
-opt.virtualedit = "block" -- Allow cursor to move where there is no text in visual block mode
-opt.wildmode = "longest:full,full" -- Command-line completion mode
-opt.winminwidth = 5 -- Minimum window width
-opt.wrap = false -- Disable line wrap
+vim.opt.shiftround = true -- Round indent
+vim.opt.breakindent = true -- default for lazyvim was false
+vim.opt.termguicolors = true -- True color support
+vim.opt.timeoutlen = 1000
+vim.opt.timeout = false
+vim.opt.ttimeoutlen = vim.g.is_mac and 0 or 15
+vim.opt.ttimeout = true
+-- vim.opt.ttimeout = not vim.g.is_mac
+-- vim.opt.ttimeoutlen = vim.g.is_mac and 0 or 0
+-- vim.opt.ttimeout = true
+-- vim.opt.ttimeoutlen = vim.g.is_mac and 0 or 0
+vim.opt.undofile = true
+vim.opt.undolevels = 10000
+vim.opt.updatetime = 200 -- Save swap file and trigger CursorHold
+vim.opt.virtualedit = "block" -- Allow cursor to move where there is no text in visual block mode
+vim.opt.wildmode = "longest:full,full" -- Command-line completion mode
+vim.opt.winminwidth = 5 -- Minimum window width
+vim.opt.wrap = false -- Disable line wrap
 
 -- Fix markdown indentation settings
 vim.g.markdown_recommended_style = 0
@@ -320,7 +322,7 @@ local nvim_short_statusline = table.concat({
     [[%=]],
     [[%{% &ruler ? ( &rulerformat == '' ? '%-14.(%l,%c%V%) %P' : &rulerformat ) : '' %}]],
 })
-opt.statusline = nvim_short_statusline
+vim.opt.statusline = nvim_short_statusline
 
 -- vim.keymap.set("n", "<localleader>QD", function()
 --     opt.statusline = nvim_default_statusline
@@ -345,11 +347,11 @@ opt.statusline = nvim_short_statusline
 -- so this forces 'statusline' back to empty even though QD above sets it.
 -- opt.statusline = ""
 
--- 'rulerformat' defaults to a 17-char-wide field; wrap in %90(...%) so the
+-- 'rulerformat' defaults to a 17-char-wide field; wrap in %60(...%) so the
 -- diagnostics/lsp/filetype content isn't silently truncated (shown as a
 -- leading "<") before the position/percentage at the end.
 local statusbar_ruler = table.concat({
-    [[%90(]],
+    [[%60(]],
     [[%{% v:lua.require('vim._core.util').term_exitcode() %}]],
     [[%{% luaeval('(package.loaded[''vim.ui''] and vim.api.nvim_get_current_win() == tonumber(vim.g.actual_curwin or -1) and vim.ui.progress_status()) or '''' ')%}]],
     [[%{% exists('b:keymap_name') ? '<'..b:keymap_name..'> ' : '' %}]],
@@ -362,7 +364,7 @@ local statusbar_ruler = table.concat({
     [[ %-14.(%l,%c%V%) %P ]],
     [[%)]],
 })
-opt.rulerformat = statusbar_ruler
+vim.opt.rulerformat = statusbar_ruler
 
 -- This isolates marks, history, recent files, etc per project instead of sharing them globally
 -- vim.opt.exrc = true
